@@ -81,8 +81,10 @@ def gate_promotion(
     bound, so a "better than incumbent" adapter still cannot promote below
     the measured capability floor. min_n: pre-registered sample size
     (E-3 table, default MIN_N) — a round evaluated on fewer tasks is
-    underpowered and can never promote (fail-closed). z: Wilson z-quantile
-    (default 95% two-sided). Returns the decision dict consumed by the
+    underpowered and can never promote (fail-closed) — n=0 included, so a
+    record with no counts can neither auto-promote as a first round nor
+    slip into the point-regression fallback (MV-004, #134). z: Wilson
+    z-quantile (default 95% two-sided). Returns the decision dict consumed by the
     flywheel registry entry.
     """
     if min_n is None:
@@ -95,7 +97,7 @@ def gate_promotion(
         "promoted": False,
         "reason": "",
     }
-    if 0 < cand_n < min_n:
+    if cand_n < min_n:
         decision["gate_mode"] = "underpowered"
         decision["min_n"] = min_n
         decision["reason"] = (

@@ -83,13 +83,15 @@ def test_gate_floor_band_promotes_above_floor():
     assert d["candidate_ci"][0] > d["floor_ci"][1]
 
 
-def test_gate_missing_counts_degrades_loudly():
+def test_gate_missing_incumbent_counts_degrades_loudly():
+    # Candidate has real counts; incumbent has none — the documented
+    # loud #82 point-check degradation still applies (candidate n=0
+    # can no longer reach this path, see MV-004 tests).
     d = gate_promotion(
-        {"passed": 0, "total": 0, "pass_rate": 0.7},
+        {"passed": 27, "total": 30, "pass_rate": 0.7},
         {"passed": 0, "total": 0, "pass_rate": 0.5},
     )
     assert d["gate_mode"] == "regression-fallback"
-    assert d["promoted"] is True
     assert "counts unavailable" in d["reason"]
 
 
@@ -108,6 +110,27 @@ def test_gate_underpowered_incumbent_discards():
     assert d["gate_mode"] == "underpowered"
     assert d["promoted"] is False
     assert "incumbent" in d["reason"]
+
+
+def test_gate_zero_n_no_incumbent_fails_closed():
+    # MV-004: n=0 candidate with no incumbent must NOT hit the
+    # "first round promotes by default" path — fail-closed (#134).
+    d = gate_promotion({"passed": 0, "total": 0, "pass_rate": 0.9}, None)
+    assert d["gate_mode"] == "underpowered"
+    assert d["promoted"] is False
+    assert "pre-registered" in d["reason"]
+
+
+def test_gate_zero_n_with_incumbent_fails_closed():
+    # MV-004: n=0 candidate with an incumbent must NOT degrade into the
+    # #82 point-regression fallback — fail-closed (#134).
+    d = gate_promotion(
+        {"passed": 0, "total": 0, "pass_rate": 0.9},
+        {"passed": 0, "total": 0, "pass_rate": 0.1},
+    )
+    assert d["gate_mode"] == "underpowered"
+    assert d["promoted"] is False
+    assert "pre-registered" in d["reason"]
 
 
 def test_gate_min_n_override():
