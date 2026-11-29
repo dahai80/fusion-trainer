@@ -630,11 +630,39 @@ class GRPOTrainer:
             )
         ]
         lam = float(self.rlsl_cfg.teacher_lambda)
+        token_kl = bool(self.rlsl_cfg.teacher_token_kl)
         n_gated = n_bonus = n_fail = 0
         for prompt, group in by_prompt.items():
             if group_means[prompt] >= gate:
                 continue
             n_gated += 1
+            if token_kl:
+                # SeTPO token-level reverse-KL term (fusion-mlx#1779): score
+                # each student completion under the teacher via /v1/score.
+                # No reference generation — the teacher evaluates the student's
+                # own tokens, so agreement is a real token-level signal
+                # (exp of geometric-mean per-token logprob), not a difflib proxy.
+                for s in group:
+                    try:
+                        scored = self._client.score(
+                            self.rlsl_cfg.teacher_model, prompt, s["completion"]
+                        )
+                        per_token = [float(x) for x in scored.get("per_token", [])]
+                        if not per_token:
+                            raise MLXFineTuneError("score returned empty per_token")
+                        agreement = math.exp(sum(per_token) / len(per_token))
+                    except Exception as exc:
+                        n_fail += 1
+                        logger.warning(
+                            "teacher token-KL failed for sample (soft skip): %s", exc
+                        )
+                        continue
+                    agreement = min(1.0, max(0.0, agreement))
+                    s["advantage"] = s["advantage"] + lam * agreement
+                    s["teacher_gated"] = True
+                    s["teacher_agreement"] = agreement
+                    n_bonus += 1
+                continue
             try:
                 reference = self._teacher_generate(prompt)
             except Exception as exc:
@@ -649,7 +677,8 @@ class GRPOTrainer:
                 s["teacher_reference"] = reference
                 n_bonus += 1
         logger.info(
-            "SeTPO-lite teacher anchor: gate=%.4f groups=%d gated=%d boosted=%d teacher_failures=%d",
+            "SeTPO teacher anchor (mode=%s): gate=%.4f groups=%d gated=%d boosted=%d teacher_failures=%d",
+            "token-kl" if token_kl else "completion-difflib",
             gate,
             len(by_prompt),
             n_gated,
