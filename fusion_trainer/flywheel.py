@@ -134,6 +134,8 @@ def record_round(
     floor_band: dict[str, Any] | None = None,
     claims_registry: Path | None = None,
     allow_reconsume: bool = False,
+    min_n: int | None = None,
+    wilson_z: float | None = None,
 ) -> dict[str, Any]:
     """Append a flywheel round parsed from a fusion-eval summary.
 
@@ -215,8 +217,13 @@ def record_round(
             # either side lacks counts.
             from .promotion import gate_promotion
 
+            gate_kwargs: dict[str, Any] = {}
+            if min_n is not None:
+                gate_kwargs["min_n"] = min_n
+            if wilson_z is not None:
+                gate_kwargs["z"] = wilson_z
             decision = gate_promotion(
-                entry, incumbent_entry(registry), floor=floor_band
+                entry, incumbent_entry(registry), floor=floor_band, **gate_kwargs
             )
             entry["gate_mode"] = decision["gate_mode"]
             entry["candidate_ci"] = decision.get("candidate_ci")

@@ -93,6 +93,43 @@ def test_gate_missing_counts_degrades_loudly():
     assert "counts unavailable" in d["reason"]
 
 
+def test_gate_underpowered_candidate_discards():
+    # n=5 < pre-registered MIN_N=30: point 4/5 beats everything, but the
+    # round is underpowered — fail-closed, never promotes (E-3, #134).
+    d = gate_promotion({"passed": 4, "total": 5}, None)
+    assert d["gate_mode"] == "underpowered"
+    assert d["promoted"] is False
+    assert "pre-registered" in d["reason"]
+
+
+def test_gate_underpowered_incumbent_discards():
+    # Incumbent below the pre-registered n makes the comparison meaningless.
+    d = gate_promotion({"passed": 27, "total": 30}, {"passed": 3, "total": 5})
+    assert d["gate_mode"] == "underpowered"
+    assert d["promoted"] is False
+    assert "incumbent" in d["reason"]
+
+
+def test_gate_min_n_override():
+    # Overridable: min_n=5 lets an n=5 round promote on real separation.
+    d = gate_promotion({"passed": 5, "total": 5}, {"passed": 0, "total": 5}, min_n=5)
+    assert d["gate_mode"] == "wilson"
+    assert d["promoted"] is True
+
+
+def test_gate_wilson_confidence_override():
+    # Lower confidence -> narrower bands; 80% separates what 95% cannot.
+    tight = gate_promotion(
+        {"passed": 22, "total": 30},
+        {"passed": 12, "total": 30},
+        z=1.2815515655446004,
+    )
+    loose = gate_promotion({"passed": 22, "total": 30}, {"passed": 12, "total": 30})
+    assert tight["promoted"] is True
+    assert loose["promoted"] is False
+    assert tight["candidate_ci"][0] > loose["incumbent_ci"][1]
+
+
 def test_next_claims_id_sequential(tmp_path):
     p = tmp_path / "claims.md"
     p.write_text(
@@ -264,3 +301,50 @@ def test_record_round_regression_mode_unchanged(tmp_path):
     # Point rate 16/30 >= 15/30 — promoted under regression semantics.
     assert e["status"] == "promoted"
     assert "gate_mode" not in e
+
+
+def test_record_round_underpowered_min_n(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    claims = tmp_path / "claims.md"
+    claims.write_text(
+        "| ID | Date | Claim | Evidence | Status | Review |\n"
+        "|----|------|-------|----------|--------|--------|\n",
+        encoding="utf-8",
+    )
+    record_round(
+        str(cache),
+        label="baseline",
+        checkpoint="base",
+        summary_path=_summary(tmp_path, run_id="r0", passed=0, total=5),
+        baseline=True,
+    )
+    # n=5 holdout (the CL-031/CL-032 shape): underpowered at default min_n,
+    # recorded as a discard AND registered (append-only, never promoted).
+    e = record_round(
+        str(cache),
+        label="round-1",
+        checkpoint="adp1",
+        summary_path=_summary(tmp_path, run_id="r1", passed=5, total=5),
+        run_id="t1",
+        gate=True,
+        gate_mode="wilson",
+        claims_registry=claims,
+    )
+    assert e["status"] == "discarded"
+    assert e["gate_mode"] == "underpowered"
+    assert e["claims_row"] == "CL-001"
+    # Overriding min_n restores the statistical path for this n.
+    e2 = record_round(
+        str(cache),
+        label="round-2",
+        checkpoint="adp2",
+        summary_path=_summary(tmp_path, run_id="r2", passed=5, total=5),
+        run_id="t2",
+        gate=True,
+        gate_mode="wilson",
+        min_n=5,
+        claims_registry=claims,
+    )
+    assert e2["gate_mode"] == "wilson"
+    assert e2["status"] == "promoted"

@@ -25,6 +25,20 @@ logger = logging.getLogger(__name__)
 WILSON_Z = 1.959963984540054
 CLAIMS_ROW_RE = re.compile(r"^\|\s*CL-(\d+)\s*\|")
 
+# Pre-registered minimum sample size for a promotion decision (E-3 table).
+#
+# Rationale (fusion-eval docs/baselines/h2h-1102-150.md, E-3 protocol rule):
+# resolving a 13pp point gap at 95% confidence needs a Wilson half-width
+# well under 13pp -> n >= 150 per arm (+-8pp worst case). The per-domain
+# noise-floor protocol (CL-006..CL-009) pre-registered n=30 (repeat-3
+# majority vote). MIN_N defaults to 30 — the smallest pre-registered
+# protocol n on record: at p~0.5 that is a ~+-16pp half-width, enough to
+# separate only large (~>=26pp) gaps (it catches CL-003-class round
+# regressions, not 13pp-class claims — use min_n=150 for those). A round
+# evaluated below the pre-registered n is underpowered: it can never
+# promote (fail-closed), regardless of the point estimate.
+MIN_N = 30
+
 
 def wilson_ci(passes: int, n: int, z: float = WILSON_Z) -> tuple[float, float]:
     """Wilson score interval for a binomial proportion (deterministic).
@@ -55,6 +69,8 @@ def gate_promotion(
     candidate: dict[str, Any],
     incumbent: dict[str, Any] | None,
     floor: dict[str, Any] | None = None,
+    min_n: int | None = None,
+    z: float = WILSON_Z,
 ) -> dict[str, Any]:
     """Decide promotion from counts via Wilson CI non-overlap (#134).
 
@@ -63,17 +79,36 @@ def gate_promotion(
     never a silent downgrade). floor: optional E-2 noise-floor record
     {passed, total} — the candidate must ALSO clear the floor band's upper
     bound, so a "better than incumbent" adapter still cannot promote below
-    the measured capability floor. Returns the decision dict consumed by
-    the flywheel registry entry.
+    the measured capability floor. min_n: pre-registered sample size
+    (E-3 table, default MIN_N) — a round evaluated on fewer tasks is
+    underpowered and can never promote (fail-closed). z: Wilson z-quantile
+    (default 95% two-sided). Returns the decision dict consumed by the
+    flywheel registry entry.
     """
+    if min_n is None:
+        min_n = MIN_N
     cand_p, cand_n = _counts(candidate)
-    cand_ci = wilson_ci(cand_p, cand_n)
+    cand_ci = wilson_ci(cand_p, cand_n, z=z)
     decision: dict[str, Any] = {
         "gate_mode": "wilson",
         "candidate_ci": [round(cand_ci[0], 4), round(cand_ci[1], 4)],
         "promoted": False,
         "reason": "",
     }
+    if 0 < cand_n < min_n:
+        decision["gate_mode"] = "underpowered"
+        decision["min_n"] = min_n
+        decision["reason"] = (
+            f"candidate n={cand_n} below the pre-registered n={min_n} "
+            f"(E-3 table) — underpowered, cannot promote"
+        )
+        logger.warning(
+            "gate DISCARDED: candidate n=%d below pre-registered n=%d "
+            "(E-3) — underpowered, no promotion (#134)",
+            cand_n,
+            min_n,
+        )
+        return decision
     if incumbent is None:
         decision["promoted"] = True
         decision["reason"] = "no incumbent — first round promotes by default"
@@ -100,10 +135,24 @@ def gate_promotion(
             inc_rate,
         )
         return decision
-    inc_ci = wilson_ci(inc_p, inc_n)
+    inc_ci = wilson_ci(inc_p, inc_n, z=z)
     decision["incumbent_ci"] = [round(inc_ci[0], 4), round(inc_ci[1], 4)]
+    if inc_n < min_n:
+        decision["gate_mode"] = "underpowered"
+        decision["min_n"] = min_n
+        decision["reason"] = (
+            f"incumbent n={inc_n} below the pre-registered n={min_n} "
+            f"(E-3 table) — comparison underpowered, cannot promote"
+        )
+        logger.warning(
+            "gate DISCARDED: incumbent n=%d below pre-registered n=%d "
+            "(E-3) — underpowered comparison (#134)",
+            inc_n,
+            min_n,
+        )
+        return decision
     if floor is not None and _counts(floor)[1] > 0:
-        floor_ci = wilson_ci(*_counts(floor))
+        floor_ci = wilson_ci(*_counts(floor), z=z)
         decision["floor_ci"] = [round(floor_ci[0], 4), round(floor_ci[1], 4)]
         if not ci_non_overlap(cand_ci, floor_ci):
             decision["reason"] = (
