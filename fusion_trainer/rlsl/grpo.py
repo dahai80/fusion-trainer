@@ -56,6 +56,25 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+
+def grpo_objective_keys(rlsl_cfg) -> dict[str, Any]:
+    """Engine config keys for the GRPO objective (fusion-mlx #1768/#1772, v0.10.81).
+
+    Default 'grpo' sends no extra keys — older engines 400 on unknown keys.
+    'cispo' (MiniMax-M1, arXiv 2506.10985) sends objective + cispo_epsilon;
+    the #133 office-pilot objective. Requires fusion-mlx >= 0.10.81.
+    """
+    if str(getattr(rlsl_cfg, "grpo_objective", "grpo")) != "cispo":
+        return {}
+    epsilon = float(getattr(rlsl_cfg, "cispo_epsilon", 1.0))
+    logger.info(
+        "GRPO objective=cispo (IS-weight clamp epsilon=%s) — requires "
+        "fusion-mlx >= 0.10.81",
+        epsilon,
+    )
+    return {"objective": "cispo", "cispo_epsilon": epsilon}
+
+
 _EPS = 1e-8
 
 
@@ -353,6 +372,9 @@ class GRPOTrainer:
                 "temperature": float(self.rlsl_cfg.temperature),
                 "seed": int(self.config.seed),
             }
+            # fusion-mlx #1768/#1772 (v0.10.81): CISPO objective option.
+            # Keys sent only when selected — older engines 400 on unknown keys.
+            cfg.update(grpo_objective_keys(self.rlsl_cfg))
             job = self._client.create_grpo_job(
                 model_id=self._model,
                 prompts=prompts,

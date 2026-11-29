@@ -23,7 +23,7 @@ from ..config import TrainerConfig
 from ..dataset import DatasetLoader
 from ..experiment import ExperimentLogger
 from .dpo import DPOTrainer
-from .grpo import GRPOTrainer
+from .grpo import GRPOTrainer, grpo_objective_keys
 from .orpo import ORPOTrainer
 from .reward import RewardTrainer
 
@@ -237,7 +237,9 @@ class RLSLEngine:
             staged,
         )
         if self.on_event is not None:
-            self.on_event({"type": "resume", "resume_step": step, "checkpoint": str(staged)})
+            self.on_event(
+                {"type": "resume", "resume_step": step, "checkpoint": str(staged)}
+            )
 
     def _run_dpo(self, dataset: list[dict[str, Any]]) -> dict[str, Any]:
         """Run DPO alignment."""
@@ -397,6 +399,8 @@ class RLSLEngine:
                 "temperature": float(self.rlsl_cfg.temperature),
                 "seed": int(self.config.seed),
             }
+            # fusion-mlx #1768/#1772 (v0.10.81): CISPO objective option.
+            cfg.update(grpo_objective_keys(self.rlsl_cfg))
             logger.info(
                 "RLSL Phase 2: submitting GRPO job model=%s prompts=%d",
                 model_id,
