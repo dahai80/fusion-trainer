@@ -94,8 +94,13 @@ def extract_ops(completion: str) -> list[dict[str, Any]]:
 
 
 def _get_task(task_id: str) -> Any:
-    from fusion_bench.office_bench.tasks import OFFICE_TASKS
-
+    try:
+        from fusion_bench.office_bench.tasks import OFFICE_TASKS
+    except ImportError as exc:
+        # CI installs only published deps; fusion-bench is a workspace
+        # sibling. Fail-visible: reward 0.0 with a loud log, never a crash
+        # inside the engine's GRPO callback thread.
+        raise ValueError(f"fusion_bench unavailable: {exc}") from exc
     for task in OFFICE_TASKS:
         if task.task_id == task_id:
             return task

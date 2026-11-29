@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+fusion_bench = pytest.importorskip("fusion_bench", reason="workspace sibling, absent in CI")
+
 from fusion_trainer.rlsl.office_execute import (
     apply_ops,
     build_office_samples,
