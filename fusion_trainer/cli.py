@@ -1765,8 +1765,12 @@ def contracts_gate(
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1)
     for check in decision["checks"]:
-        typer.echo(f"  [{'PASS' if check['passed'] else 'FAIL'}] {check['gate']}: {check['detail']}")
-    typer.echo(f"Verdict: {'PROMOTED' if decision['promoted'] else 'REJECTED'} — {decision['reason']}")
+        typer.echo(
+            f"  [{'PASS' if check['passed'] else 'FAIL'}] {check['gate']}: {check['detail']}"
+        )
+    typer.echo(
+        f"Verdict: {'PROMOTED' if decision['promoted'] else 'REJECTED'} — {decision['reason']}"
+    )
     raise typer.Exit(0 if decision["promoted"] else 1)
 
 
@@ -2115,6 +2119,15 @@ def datasets_info(
         typer.echo(f"  output:    {lineage.get('output', str(path))}")
 
 
+def _wilson_z(confidence: float) -> float:
+    """Two-sided Wilson z-quantile from a confidence level (0 < c < 1)."""
+    from statistics import NormalDist
+
+    if not 0.0 < confidence < 1.0:
+        raise typer.BadParameter("--confidence must be in (0, 1)")
+    return NormalDist().inv_cdf(1.0 - (1.0 - confidence) / 2.0)
+
+
 @flywheel_app.command(name="record")
 def flywheel_record(
     label: str = typer.Option(
@@ -2180,6 +2193,18 @@ def flywheel_record(
         help="Override the fresh-data check: re-train on an already-consumed "
         "export (entry flagged reconsumed, never silent)",
     ),
+    min_n: int | None = typer.Option(
+        None,
+        "--min-n",
+        help="Pre-registered minimum sample size for the wilson gate "
+        "(E-3 table; default 30 = per-domain floor protocol n; 13pp-class "
+        "claims need 150). Rounds below it are underpowered, never promote.",
+    ),
+    confidence: float = typer.Option(
+        0.95,
+        "--confidence",
+        help="Wilson confidence level for the wilson gate (default 0.95).",
+    ),
     cache_path: str = typer.Option(
         "",
         "--cache-path",
@@ -2213,6 +2238,8 @@ def flywheel_record(
             floor_band=floor,
             claims_registry=Path(claims_registry) if claims_registry else None,
             allow_reconsume=allow_reconsume,
+            min_n=min_n,
+            wilson_z=_wilson_z(confidence),
         )
     except FlywheelError as exc:
         typer.echo(f"Error: {exc}", err=True)
