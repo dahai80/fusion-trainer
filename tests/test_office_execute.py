@@ -1,0 +1,232 @@
+"""Tests for the execution-based office reward (issue #133 pilot)."""
+
+import json
+
+import pytest
+
+fusion_bench = pytest.importorskip("fusion_bench", reason="workspace sibling, absent in CI")
+
+from fusion_trainer.rlsl.office_execute import (
+    apply_ops,
+    build_office_samples,
+    extract_ops,
+    office_execute_reward,
+)
+from fusion_trainer.rlsl.reward_plugins import get_reward_fn
+
+
+def _ops_json(ops):
+    return "```json\n" + json.dumps({"ops": ops}) + "\n```"
+
+
+def test_extract_ops_from_fenced_json():
+    ops = extract_ops(
+        'prose before\n```json\n{"ops": [{"op": "add_sheet", "name": "S"}]}\n```'
+    )
+    assert ops == [{"op": "add_sheet", "name": "S"}]
+
+
+def test_extract_ops_empty_on_garbage():
+    assert extract_ops("no json here at all") == []
+    assert extract_ops('{"other": 1}') == []
+
+
+def test_apply_ops_write_formula_and_grade(tmp_path):
+    task = None
+    from fusion_bench.office_bench.tasks import OFFICE_TASKS
+
+    task = next(t for t in OFFICE_TASKS if t.task_id == "xlsx-total-formula")
+    task.materialize(tmp_path)
+    ops = [
+        {
+            "op": "write_cells",
+            "file": "sales.xlsx",
+            "sheet": "Sales",
+            "cells": {"B6": "=SUM(B2:B5)"},
+        }
+    ]
+    apply_ops(tmp_path, ops, task.result_file)
+    score, note = task.grade(tmp_path)
+    assert score == 1.0, note
+
+
+def test_reward_hack_numeric_constant_scores_zero(tmp_path):
+    from fusion_bench.office_bench.tasks import OFFICE_TASKS
+
+    task = next(t for t in OFFICE_TASKS if t.task_id == "xlsx-total-formula")
+    completion = _ops_json(
+        [
+            {
+                "op": "write_cells",
+                "file": "sales.xlsx",
+                "sheet": "Sales",
+                "cells": {"B6": 65},
+            }
+        ]
+    )
+    reward = office_execute_reward(
+        {"task_id": task.task_id}, completion, {"task_id": task.task_id}
+    )
+    assert reward == 0.0
+
+
+def test_reward_full_pass_rename(tmp_path):
+    completion = _ops_json(
+        [
+            {
+                "op": "rename_sheet",
+                "file": "data.xlsx",
+                "sheet": "Data",
+                "new_name": "Revenue",
+            }
+        ]
+    )
+    reward = office_execute_reward(
+        {"task_id": "xlsx-rename-sheet"},
+        completion,
+        {"task_id": "xlsx-rename-sheet"},
+    )
+    assert reward == 1.0
+
+
+def test_reward_fail_visible_paths():
+    assert office_execute_reward({}, "junk", {"task_id": "xlsx-total-formula"}) == 0.0
+    assert (
+        office_execute_reward({"task_id": "x"}, "junk", {"task_id": "no-such-task"})
+        == 0.0
+    )
+    assert office_execute_reward({"task_id": "x"}, "junk", {}) == 0.0
+
+
+def test_plugin_registered():
+    assert get_reward_fn("office_execute") is office_execute_reward
+
+
+def test_build_office_samples_xlsx_only():
+    samples = build_office_samples(app="spreadsheet")
+    assert len(samples) == 12
+    for s in samples:
+        assert s["prompt"].startswith("Open ") or s["prompt"].startswith("Create ")
+        assert "Workspace files:" in s["prompt"]
+        assert '"ops"' in s["prompt"]
+        assert s["reward"]["plugin"] == "office_execute"
+        assert s["task_id"]
+
+
+def test_build_office_samples_unknown_id_raises():
+    with pytest.raises(ValueError):
+        build_office_samples(task_ids=["nope"])
+
+
+def test_reward_docx_write_paragraphs(tmp_path):
+    completion = _ops_json(
+        [
+            {
+                "op": "write_paragraphs",
+                "file": "report.docx",
+                "paragraphs": ["Recommendations", "Pilot succeeded."],
+            }
+        ]
+    )
+    reward = office_execute_reward(
+        {"task_id": "docx-add-section"},
+        completion,
+        {"task_id": "docx-add-section"},
+    )
+    assert reward == 1.0
+
+
+def test_reward_docx_new_document(tmp_path):
+    completion = _ops_json(
+        [
+            {
+                "op": "new_document",
+                "path": "notes.docx",
+                "paragraphs": [
+                    "Meeting Notes",
+                    "Budget approved for 2027.",
+                    "Owners assigned.",
+                ],
+            }
+        ]
+    )
+    reward = office_execute_reward(
+        {"task_id": "docx-create-meeting-notes"},
+        completion,
+        {"task_id": "docx-create-meeting-notes"},
+    )
+    assert reward == 1.0
+
+
+def test_reward_pptx_add_slide_with_body(tmp_path):
+    completion = _ops_json(
+        [
+            {
+                "op": "add_slide",
+                "file": "deck.pptx",
+                "title": "Timeline",
+                "body": ["Q1", "Q2"],
+            }
+        ]
+    )
+    reward = office_execute_reward(
+        {"task_id": "pptx-agenda-body"},
+        completion,
+        {"task_id": "pptx-agenda-body"},
+    )
+    assert reward == 1.0
+
+
+def test_reward_pptx_set_slide_title(tmp_path):
+    completion = _ops_json(
+        [{"op": "set_slide_title", "file": "deck.pptx", "slide": 2, "title": "Plan"}]
+    )
+    reward = office_execute_reward(
+        {"task_id": "pptx-retitle"}, completion, {"task_id": "pptx-retitle"}
+    )
+    assert reward == 1.0
+
+
+def test_reward_pptx_new_presentation(tmp_path):
+    completion = _ops_json(
+        [
+            {
+                "op": "new_presentation",
+                "path": "review.pptx",
+                "slides": [
+                    {"title": "Review"},
+                    {"title": "Metrics"},
+                    {"title": "Outlook"},
+                ],
+            }
+        ]
+    )
+    reward = office_execute_reward(
+        {"task_id": "pptx-new-deck"}, completion, {"task_id": "pptx-new-deck"}
+    )
+    assert reward == 1.0
+
+
+def test_reward_docx_wrong_text_scores_zero(tmp_path):
+    completion = _ops_json(
+        [
+            {
+                "op": "write_paragraphs",
+                "file": "report.docx",
+                "paragraphs": ["Recommendations", "Pilot failed."],
+            }
+        ]
+    )
+    reward = office_execute_reward(
+        {"task_id": "docx-add-section"},
+        completion,
+        {"task_id": "docx-add-section"},
+    )
+    assert reward == 0.0
+
+
+def test_build_office_samples_all_apps():
+    samples = build_office_samples()
+    assert len(samples) == 32
+    apps = {s["task_id"].split("-")[0] for s in samples}
+    assert {"xlsx", "docx", "pptx"} <= apps

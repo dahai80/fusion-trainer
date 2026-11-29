@@ -1,0 +1,355 @@
+"""Execution-based office reward (issue #133 pilot).
+
+Gap: reward_office_xlsx validates a produced FILE referenced by path, but a
+GRPO rollout never produces a file — the completion is text. This module
+closes the loop deterministically: the completion emits an action JSON
+({"ops": [...]}), the reward materializes the fusion-bench OfficeTask
+workspace, applies the ops with openpyxl, and grades via OfficeTask.grade()
+(the same validators the office-bench pre/post runs use). Same input ->
+same reward, no model in the scoring path (Rule 5).
+
+Op schema (deterministic applier, english-only):
+    {"ops": [
+      {"op": "new_workbook", "path": "budget.xlsx", "sheets": ["Budget"]},
+      {"op": "write_cells", "file": "sales.xlsx", "sheet": "Sales",
+       "cells": {"B6": "=SUM(B2:B5)"}},
+      {"op": "rename_sheet", "file": "data.xlsx", "sheet": "Data",
+       "new_name": "Revenue"},
+      {"op": "add_sheet", "file": "sales.xlsx", "name": "Summary"}
+    ]}
+
+"file" defaults to the task's result_file. Strict-formula tasks stay honest:
+writing numeric constants violates formula_policy=strict at grade time, so
+reward hacking (typing the number) scores 0 exactly as office-bench would.
+
+Prompt shape comes from build_office_samples(): instruction + workspace file
+listing + the action schema, so the model knows the contract before rollout.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import tempfile
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+_ACTION_SCHEMA = (
+    'Reply with ONLY one JSON object: {"ops": [ ... ]}. Supported ops:\n'
+    '- {"op": "write_cells", "file": "<xlsx>", "sheet": "<name>", '
+    '"cells": {"<cell>": "<value or =formula>"}}\n'
+    '- {"op": "rename_sheet", "file": "<xlsx>", "sheet": "<old>", "new_name": "<new>"}\n'
+    '- {"op": "add_sheet", "file": "<xlsx>", "name": "<new sheet>"}\n'
+    '- {"op": "new_workbook", "path": "<new xlsx>", "sheets": ["<sheet>", ...]}\n'
+    '- {"op": "write_paragraphs", "file": "<docx>", "paragraphs": ["<text>" or '
+    '{"text": "<text>", "bold": true}, ...]}\n'
+    '- {"op": "new_document", "path": "<new docx>", "paragraphs": [...]}\n'
+    '- {"op": "add_slide", "file": "<pptx>", "title": "<title>", "body": ["<line>", ...]}\n'
+    '- {"op": "set_slide_title", "file": "<pptx>", "slide": <1-based index>, "title": "<new>"}\n'
+    '- {"op": "new_presentation", "path": "<new pptx>", "slides": [{"title": "<t>", '
+    '"body": ["<line>", ...]}, ...]}'
+)
+
+_JSON_OBJ_RE = re.compile(r"\{.*\}", re.DOTALL)
+
+_ALLOWED_OPS = (
+    "new_workbook",
+    "write_cells",
+    "rename_sheet",
+    "add_sheet",
+    "write_paragraphs",
+    "new_document",
+    "add_slide",
+    "set_slide_title",
+    "new_presentation",
+)
+
+
+def extract_ops(completion: str) -> list[dict[str, Any]]:
+    """Pull the ops list out of the last JSON object in the completion.
+
+    Tolerates surrounding prose/fences (finds the outermost {...} spans and
+    tries the last-first). No JSON -> empty list -> reward 0 (fail-visible).
+    """
+    text = completion.strip()
+    candidates: list[str] = []
+    fence = re.findall(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
+    candidates.extend(fence)
+    candidates.extend(m.group(0) for m in _JSON_OBJ_RE.finditer(text))
+    for cand in reversed(candidates):
+        cand = cand.strip()
+        if not cand.startswith("{"):
+            continue
+        try:
+            data = json.loads(cand)
+        except ValueError:
+            continue
+        if isinstance(data, dict) and isinstance(data.get("ops"), list):
+            return [op for op in data["ops"] if isinstance(op, dict)]
+    logger.info("office_execute: no parsable ops JSON in completion")
+    return []
+
+
+def _get_task(task_id: str) -> Any:
+    try:
+        from fusion_bench.office_bench.tasks import OFFICE_TASKS
+    except ImportError as exc:
+        # CI installs only published deps; fusion-bench is a workspace
+        # sibling. Fail-visible: reward 0.0 with a loud log, never a crash
+        # inside the engine's GRPO callback thread.
+        raise ValueError(f"fusion_bench unavailable: {exc}") from exc
+    for task in OFFICE_TASKS:
+        if task.task_id == task_id:
+            return task
+    raise ValueError(f"unknown office task_id: {task_id!r}")
+
+
+def _open_wb(path: Path):
+    import openpyxl
+
+    return openpyxl.load_workbook(path)
+
+
+def _paragraphs(op: dict[str, Any]) -> list[dict[str, Any]]:
+    """Normalize the paragraphs arg: strings -> {"text": s, "bold": False}."""
+    raw = op.get("paragraphs")
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("paragraphs must be a non-empty list")
+    out: list[dict[str, Any]] = []
+    for item in raw:
+        if isinstance(item, str):
+            out.append({"text": item, "bold": False})
+        elif isinstance(item, dict) and item.get("text"):
+            out.append({"text": str(item["text"]), "bold": bool(item.get("bold"))})
+        else:
+            raise ValueError(f"bad paragraph entry: {item!r}")
+    return out
+
+
+def _new_docx(path: Path, paragraphs: list[dict[str, Any]]) -> None:
+    import docx
+
+    d = docx.Document()
+    for p in paragraphs:
+        para = d.add_paragraph(p["text"])
+        if p["bold"]:
+            for run in para.runs:
+                run.bold = True
+    d.save(path)
+
+
+def _slide_shapes(slide: Any, title: str, body: list[str]) -> None:
+    slide.shapes.title.text = title
+    if body:
+        slide.placeholders[1].text = "\n".join(body)
+
+
+def _new_pptx(path: Path, slides: list[dict[str, Any]]) -> None:
+    from pptx import Presentation
+
+    prs = Presentation()
+    if not slides:
+        raise ValueError("new_presentation needs slides")
+    for entry in slides:
+        if not isinstance(entry, dict) or not entry.get("title"):
+            raise ValueError(f"bad slide entry: {entry!r}")
+        slide = prs.slides.add_slide(prs.slide_layouts[1])
+        _slide_shapes(
+            slide, str(entry["title"]), [str(b) for b in (entry.get("body") or [])]
+        )
+    prs.save(path)
+
+
+def apply_ops(workspace: Path, ops: list[dict[str, Any]], default_file: str) -> None:
+    """Apply the deterministic op list inside the workspace. Unknown op or
+    missing required key raises — the caller turns any failure into 0.0."""
+    import openpyxl
+
+    for op in ops:
+        kind = str(op.get("op", ""))
+        if kind not in _ALLOWED_OPS:
+            raise ValueError(f"unknown op: {kind!r}")
+        if kind == "new_workbook":
+            path = workspace / str(op.get("path", "") or default_file)
+            if path.exists():
+                raise ValueError(f"new_workbook target exists: {path.name}")
+            wb = openpyxl.Workbook()
+            sheets = [str(s) for s in (op.get("sheets") or [])]
+            if not sheets:
+                raise ValueError("new_workbook needs sheets")
+            wb.remove(wb.active)
+            for name in sheets:
+                wb.create_sheet(title=name)
+            wb.save(path)
+            logger.info(
+                "office_execute op new_workbook path=%s sheets=%s", path.name, sheets
+            )
+            continue
+        if kind == "new_document":
+            path = workspace / str(op.get("path", "") or default_file)
+            if path.exists():
+                raise ValueError(f"new_document target exists: {path.name}")
+            _new_docx(path, _paragraphs(op))
+            logger.info("office_execute op new_document path=%s", path.name)
+            continue
+        if kind == "new_presentation":
+            path = workspace / str(op.get("path", "") or default_file)
+            if path.exists():
+                raise ValueError(f"new_presentation target exists: {path.name}")
+            _new_pptx(path, op.get("slides") or [])
+            logger.info("office_execute op new_presentation path=%s", path.name)
+            continue
+        file_name = str(op.get("file", "") or default_file)
+        target = workspace / file_name
+        if kind in ("write_paragraphs", "add_slide", "set_slide_title"):
+            if not target.is_file():
+                raise FileNotFoundError(f"office file not found: {file_name}")
+            if file_name.endswith(".docx"):
+                import docx
+
+                d = docx.Document(target)
+                if kind == "write_paragraphs":
+                    for p in _paragraphs(op):
+                        para = d.add_paragraph(p["text"])
+                        if p["bold"]:
+                            for run in para.runs:
+                                run.bold = True
+                else:
+                    raise ValueError(f"op {kind} not valid for docx")
+                d.save(target)
+            elif file_name.endswith(".pptx"):
+                from pptx import Presentation
+
+                prs = Presentation(target)
+                if kind == "add_slide":
+                    title = str(op.get("title", ""))
+                    if not title:
+                        raise ValueError("add_slide needs title")
+                    slide = prs.slides.add_slide(prs.slide_layouts[1])
+                    _slide_shapes(
+                        slide, title, [str(b) for b in (op.get("body") or [])]
+                    )
+                elif kind == "set_slide_title":
+                    idx = int(op.get("slide", 0))
+                    title = str(op.get("title", ""))
+                    if idx < 1 or idx > len(prs.slides) or not title:
+                        raise ValueError(
+                            f"set_slide_title needs slide 1..{len(prs.slides)} + title"
+                        )
+                    prs.slides[idx - 1].shapes.title.text = title
+                else:
+                    raise ValueError(f"op {kind} not valid for pptx")
+                prs.save(target)
+            else:
+                raise ValueError(f"op {kind} not valid for file: {file_name}")
+            logger.info("office_execute op %s file=%s", kind, file_name)
+            continue
+        wb = _open_wb(target)
+        if kind == "write_cells":
+            ws = wb[str(op.get("sheet", ""))]
+            cells = op.get("cells")
+            if not isinstance(cells, dict) or not cells:
+                raise ValueError("write_cells needs cells dict")
+            for ref, value in cells.items():
+                ws[str(ref)] = value
+        elif kind == "rename_sheet":
+            old = str(op.get("sheet", ""))
+            new = str(op.get("new_name", ""))
+            if not old or not new:
+                raise ValueError("rename_sheet needs sheet + new_name")
+            wb[old].title = new
+        elif kind == "add_sheet":
+            name = str(op.get("name", ""))
+            if not name:
+                raise ValueError("add_sheet needs name")
+            wb.create_sheet(title=name)
+        wb.save(workspace / file_name)
+        logger.info("office_execute op %s file=%s", kind, file_name)
+
+
+def office_execute_reward(sample: dict, completion: str, args: dict) -> float:
+    """Materialize -> apply ops -> grade via the office-bench validator.
+
+    Any failure (no ops, unknown op, bad file, grade error) is 0.0 with a
+    loud log — never a fabricated pass. Score is the task validator's 0/1.
+    """
+    task_id = str(args.get("task_id") or sample.get("task_id") or "")
+    if not task_id:
+        logger.warning("office_execute: no task_id in args/sample — reward 0.0")
+        return 0.0
+    try:
+        task = _get_task(task_id)
+    except ValueError as exc:
+        logger.warning("office_execute: %s — reward 0.0", exc)
+        return 0.0
+    ops = extract_ops(completion)
+    if not ops:
+        logger.warning("office_execute task=%s: no ops — reward 0.0", task_id)
+        return 0.0
+    try:
+        with tempfile.TemporaryDirectory(prefix="ft-office-execute-") as tmp:
+            workspace = Path(tmp)
+            task.materialize(workspace)
+            apply_ops(workspace, ops, task.result_file)
+            score, note = task.grade(workspace)
+    except Exception as exc:
+        logger.warning("office_execute task=%s failed (%s) — reward 0.0", task_id, exc)
+        return 0.0
+    score = float(score)
+    logger.info("office_execute task=%s reward=%.1f note=%s", task_id, score, note)
+    return score
+
+
+def build_office_samples(
+    task_ids: list[str] | None = None,
+    app: str | None = None,
+) -> list[dict[str, Any]]:
+    """Build GRPO prompt samples for office tasks (issue #133 pilot).
+
+    Each sample: {"prompt": instruction + workspace listing + action schema,
+    "task_id", "reward": {"plugin": "office_execute", "args": {"task_id"}}}.
+    The workspace listing is rendered deterministically from seed_files
+    (materialized to a throwaway dir so the listing matches reality).
+    """
+    from fusion_bench.office_bench.tasks import OFFICE_TASKS
+
+    tasks = OFFICE_TASKS
+    if task_ids:
+        wanted = set(task_ids)
+        tasks = [t for t in tasks if t.task_id in wanted]
+        missing = wanted - {t.task_id for t in tasks}
+        if missing:
+            raise ValueError(f"unknown office task ids: {sorted(missing)}")
+    if app:
+        tasks = [t for t in tasks if t.app == app]
+    samples: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory(prefix="ft-office-prompt-") as tmp:
+        for task in tasks:
+            workspace = Path(tmp) / task.task_id
+            workspace.mkdir()
+            task.materialize(workspace)
+            listing = "\n".join(
+                f"- {p.relative_to(workspace)}"
+                for p in sorted(workspace.rglob("*"))
+                if p.is_file()
+            )
+            prompt = (
+                f"{task.instruction}\n\n"
+                f"Workspace files:\n{listing or '(empty workspace)'}\n\n"
+                f"{_ACTION_SCHEMA}"
+            )
+            samples.append(
+                {
+                    "prompt": prompt,
+                    "task_id": task.task_id,
+                    "reward": {
+                        "plugin": "office_execute",
+                        "args": {"task_id": task.task_id},
+                    },
+                }
+            )
+            logger.info("office sample built task=%s app=%s", task.task_id, task.app)
+    return samples

@@ -429,3 +429,8 @@ register_reward_fn("office_docx", reward_office_docx)
 register_reward_fn("office_pptx", reward_office_pptx)
 register_reward_fn("rubric_judge", reward_rubric_judge)
 register_reward_fn("efficiency_budget", reward_efficiency_budget)
+# issue #133 pilot: execution-based office reward (ops JSON -> workspace ->
+# OfficeTask.grade). office_execute imports openpyxl/fusion_bench lazily.
+from .office_execute import office_execute_reward
+
+register_reward_fn("office_execute", office_execute_reward)
