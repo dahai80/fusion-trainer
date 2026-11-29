@@ -378,6 +378,17 @@ class RLSLConfig:
                         hosts a local reward HTTP endpoint that fusion-mlx
                         calls back to score completions."""
 
+    grpo_objective: Literal["grpo", "cispo"] = "grpo"
+    """GRPO loss objective (fusion-mlx #1768, PR #1772, v0.10.81). 'grpo' =
+    PPO-clipped sequence-level loss (pre-#1768 behavior, bit-identical);
+    'cispo' = CISPO (MiniMax-M1, arXiv 2506.10985): stop-grad importance
+    weight × per-token policy logprob — the #133 office-pilot objective.
+    Requires fusion-mlx >= 0.10.81 (older engines 400 on the unknown key)."""
+
+    cispo_epsilon: float = 1.0
+    """CISPO IS-weight clamp max = 1 + epsilon (paper default 1.0). Only
+    sent to the engine when grpo_objective == 'cispo'."""
+
     reward_top_k: int = 4
     """Keep top-k of G samples by reward for the SFT-style update (reward-filtered GRPO approximation)."""
 

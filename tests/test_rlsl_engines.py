@@ -505,6 +505,42 @@ class TestRLSLEngine:
             assert grpo_calls["create"][0]["model_id"] == "test-model"
             assert grpo_calls["create"][0]["adapter_name"].startswith("test_rlsl_grpo_")
             assert "reward_endpoint" in grpo_calls["create"][0]["config"]
+            # fusion-mlx #1768: default objective key omitted (older engines 400).
+            assert "objective" not in grpo_calls["create"][0]["config"]
+
+    def test_run_rlsl_cispo_objective(self, monkeypatch):
+        # fusion-mlx #1768/#1772 (v0.10.81): grpo_objective="cispo" forwards
+        # objective + cispo_epsilon into the GRPO job config.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_path = Path(tmpdir) / "pref.jsonl"
+            import json
+
+            with open(data_path, "w") as f:
+                for i in range(3):
+                    f.write(
+                        json.dumps({"prompt": f"Q{i}", "chosen": "c", "rejected": "r"})
+                        + "\n"
+                    )
+            config = TrainerConfig(
+                dataset=DatasetConfig(path=str(data_path)),
+                sft=SFTConfig(model="test-model"),
+                rlsl=RLSLConfig(
+                    method="rlsl",
+                    reward_model="test-rm",
+                    run_name="test_rlsl_cispo",
+                    grpo_objective="cispo",
+                    cispo_epsilon=0.5,
+                ),
+                cache_path=tmpdir,
+            )
+            _patch_reward_client(monkeypatch)
+            grpo_calls = _patch_grpo_and_score_client(monkeypatch)
+            engine = RLSLEngine(config)
+            result = engine.run()
+            assert result["status"] == "completed"
+            cfg = grpo_calls["create"][0]["config"]
+            assert cfg["objective"] == "cispo"
+            assert cfg["cispo_epsilon"] == 0.5
 
     def test_run_empty_dataset_raises(self):
         with tempfile.TemporaryDirectory() as tmpdir:
