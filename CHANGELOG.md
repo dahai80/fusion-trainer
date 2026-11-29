@@ -7,14 +7,34 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc39
-updated: 2026-11-25
+version: 1.0.0rc51
+updated: 2026-11-29
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
 # Changelog
+
+## [1.0.0rc51] - 2026-11-29
+
+### Added
+
+- **CISPO objective passthrough for GRPO jobs (PR #142)**: `RLSLConfig.grpo_objective`
+  (`grpo|cispo`, default `grpo`) + `cispo_epsilon` (1.0). `grpo_objective_keys()`
+  emits the engine keys only when cispo is selected (older engines 400 on unknown
+  keys); wired into both GRPO job config builds (`GRPOTrainer._run_true_grpo` +
+  `RLSLEngine` phase 2). Consumes fusion-mlx #1768 (PR #1772, v0.10.81).
+  Live-verified e2e: 0.6B true-GRPO round with `objective=cispo` — job
+  `46c4001dff0f` completed, adapter saved. Unblocks the #133 office-pilot CISPO arm.
+
+### Changed
+
+- #136 closed (loop implemented + executed end-to-end on the offline synthetic
+  tenant; PRs #139/#140): `ft datasets from-cowork` steps converter, contract-probe
+  gate `ft contracts gate`, holdout eval → Wilson gate honestly discarded the
+  synthetic adapter (claims rows CL-031/CL-032). Remaining trainer-side surface:
+  none — identity#119 flag confirmation is the only open dependency.
 
 ## [1.0.0rc50] - 2026-11-28
 
