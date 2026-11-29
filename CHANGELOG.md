@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc51
+version: 1.0.0rc52
 updated: 2026-11-29
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,36 @@ source_of_truth:
 ---
 
 # Changelog
+
+## [1.0.0rc52] - 2026-11-29
+
+Two merges hardening the #133 office pilot and the #134 promotion gate:
+
+- **office_execute execution-bridge reward (PR #143, #133 pilot)**: GRPO
+  rollout completions emit an ops JSON (`write_cells`, `rename_sheet`,
+  `add_sheet`, `new_workbook`, `write_paragraphs`, `new_document`,
+  `add_slide`, `set_slide_title`, `new_presentation`); the reward
+  materializes the fusion-bench `OfficeTask` workspace, applies ops
+  deterministically (openpyxl / python-docx / python-pptx), and grades via
+  `task.grade()` — the same validators office-bench pre/post uses. Fail-visible
+  0.0 on any parse/apply/grade failure; strict-formula reward hacking scores 0
+  at grade time. `build_office_samples()` renders GRPO prompts (instruction +
+  real workspace listing + action schema) from all 32 core tasks.
+  Requires fusion-bench as a workspace sibling at runtime (absent in CI —
+  reward fails visible 0.0, bench-dependent tests importorskip).
+- **promotion gate hardening (PR #141, #134)**: pre-registered `min_n`
+  (default 30, E-3 table; candidate OR incumbent below n is `underpowered`
+  and can never promote — fail-closed, n=0 covered per MV-004) and
+  overridable Wilson confidence (`--min-n` / `--confidence` on
+  `ft flywheel record`, threaded `record_round` → `gate_promotion`).
+
+### Tests
+- `tests/test_office_execute.py`: 16 cases (ops extraction, real
+  materialize+apply+grade round-trips across xlsx/docx/pptx, reward-hack
+  numeric-constant → 0, fail-visible paths, sample-builder shape).
+- `tests/test_promotion.py`: underpowered candidate/incumbent discards, n=0
+  paths, `min_n`/confidence overrides through `record_round`.
+- Full suite: 954 passed / 15 skipped; ruff clean.
 
 ## [1.0.0rc51] - 2026-11-29
 
