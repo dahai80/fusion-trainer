@@ -43,12 +43,29 @@ _ACTION_SCHEMA = (
     '"cells": {"<cell>": "<value or =formula>"}}\n'
     '- {"op": "rename_sheet", "file": "<xlsx>", "sheet": "<old>", "new_name": "<new>"}\n'
     '- {"op": "add_sheet", "file": "<xlsx>", "name": "<new sheet>"}\n'
-    '- {"op": "new_workbook", "path": "<new xlsx>", "sheets": ["<sheet>", ...]}'
+    '- {"op": "new_workbook", "path": "<new xlsx>", "sheets": ["<sheet>", ...]}\n'
+    '- {"op": "write_paragraphs", "file": "<docx>", "paragraphs": ["<text>" or '
+    '{"text": "<text>", "bold": true}, ...]}\n'
+    '- {"op": "new_document", "path": "<new docx>", "paragraphs": [...]}\n'
+    '- {"op": "add_slide", "file": "<pptx>", "title": "<title>", "body": ["<line>", ...]}\n'
+    '- {"op": "set_slide_title", "file": "<pptx>", "slide": <1-based index>, "title": "<new>"}\n'
+    '- {"op": "new_presentation", "path": "<new pptx>", "slides": [{"title": "<t>", '
+    '"body": ["<line>", ...]}, ...]}'
 )
 
 _JSON_OBJ_RE = re.compile(r"\{.*\}", re.DOTALL)
 
-_ALLOWED_OPS = ("new_workbook", "write_cells", "rename_sheet", "add_sheet")
+_ALLOWED_OPS = (
+    "new_workbook",
+    "write_cells",
+    "rename_sheet",
+    "add_sheet",
+    "write_paragraphs",
+    "new_document",
+    "add_slide",
+    "set_slide_title",
+    "new_presentation",
+)
 
 
 def extract_ops(completion: str) -> list[dict[str, Any]]:
@@ -91,6 +108,56 @@ def _open_wb(path: Path):
     return openpyxl.load_workbook(path)
 
 
+def _paragraphs(op: dict[str, Any]) -> list[dict[str, Any]]:
+    """Normalize the paragraphs arg: strings -> {"text": s, "bold": False}."""
+    raw = op.get("paragraphs")
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("paragraphs must be a non-empty list")
+    out: list[dict[str, Any]] = []
+    for item in raw:
+        if isinstance(item, str):
+            out.append({"text": item, "bold": False})
+        elif isinstance(item, dict) and item.get("text"):
+            out.append({"text": str(item["text"]), "bold": bool(item.get("bold"))})
+        else:
+            raise ValueError(f"bad paragraph entry: {item!r}")
+    return out
+
+
+def _new_docx(path: Path, paragraphs: list[dict[str, Any]]) -> None:
+    import docx
+
+    d = docx.Document()
+    for p in paragraphs:
+        para = d.add_paragraph(p["text"])
+        if p["bold"]:
+            for run in para.runs:
+                run.bold = True
+    d.save(path)
+
+
+def _slide_shapes(slide: Any, title: str, body: list[str]) -> None:
+    slide.shapes.title.text = title
+    if body:
+        slide.placeholders[1].text = "\n".join(body)
+
+
+def _new_pptx(path: Path, slides: list[dict[str, Any]]) -> None:
+    from pptx import Presentation
+
+    prs = Presentation()
+    if not slides:
+        raise ValueError("new_presentation needs slides")
+    for entry in slides:
+        if not isinstance(entry, dict) or not entry.get("title"):
+            raise ValueError(f"bad slide entry: {entry!r}")
+        slide = prs.slides.add_slide(prs.slide_layouts[1])
+        _slide_shapes(
+            slide, str(entry["title"]), [str(b) for b in (entry.get("body") or [])]
+        )
+    prs.save(path)
+
+
 def apply_ops(workspace: Path, ops: list[dict[str, Any]], default_file: str) -> None:
     """Apply the deterministic op list inside the workspace. Unknown op or
     missing required key raises — the caller turns any failure into 0.0."""
@@ -116,8 +183,66 @@ def apply_ops(workspace: Path, ops: list[dict[str, Any]], default_file: str) -> 
                 "office_execute op new_workbook path=%s sheets=%s", path.name, sheets
             )
             continue
+        if kind == "new_document":
+            path = workspace / str(op.get("path", "") or default_file)
+            if path.exists():
+                raise ValueError(f"new_document target exists: {path.name}")
+            _new_docx(path, _paragraphs(op))
+            logger.info("office_execute op new_document path=%s", path.name)
+            continue
+        if kind == "new_presentation":
+            path = workspace / str(op.get("path", "") or default_file)
+            if path.exists():
+                raise ValueError(f"new_presentation target exists: {path.name}")
+            _new_pptx(path, op.get("slides") or [])
+            logger.info("office_execute op new_presentation path=%s", path.name)
+            continue
         file_name = str(op.get("file", "") or default_file)
-        wb = _open_wb(workspace / file_name)
+        target = workspace / file_name
+        if kind in ("write_paragraphs", "add_slide", "set_slide_title"):
+            if not target.is_file():
+                raise FileNotFoundError(f"office file not found: {file_name}")
+            if file_name.endswith(".docx"):
+                import docx
+
+                d = docx.Document(target)
+                if kind == "write_paragraphs":
+                    for p in _paragraphs(op):
+                        para = d.add_paragraph(p["text"])
+                        if p["bold"]:
+                            for run in para.runs:
+                                run.bold = True
+                else:
+                    raise ValueError(f"op {kind} not valid for docx")
+                d.save(target)
+            elif file_name.endswith(".pptx"):
+                from pptx import Presentation
+
+                prs = Presentation(target)
+                if kind == "add_slide":
+                    title = str(op.get("title", ""))
+                    if not title:
+                        raise ValueError("add_slide needs title")
+                    slide = prs.slides.add_slide(prs.slide_layouts[1])
+                    _slide_shapes(
+                        slide, title, [str(b) for b in (op.get("body") or [])]
+                    )
+                elif kind == "set_slide_title":
+                    idx = int(op.get("slide", 0))
+                    title = str(op.get("title", ""))
+                    if idx < 1 or idx > len(prs.slides) or not title:
+                        raise ValueError(
+                            f"set_slide_title needs slide 1..{len(prs.slides)} + title"
+                        )
+                    prs.slides[idx - 1].shapes.title.text = title
+                else:
+                    raise ValueError(f"op {kind} not valid for pptx")
+                prs.save(target)
+            else:
+                raise ValueError(f"op {kind} not valid for file: {file_name}")
+            logger.info("office_execute op %s file=%s", kind, file_name)
+            continue
+        wb = _open_wb(target)
         if kind == "write_cells":
             ws = wb[str(op.get("sheet", ""))]
             cells = op.get("cells")
