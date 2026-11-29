@@ -6,6 +6,7 @@ Targets: rlsl/sandbox.py, rlsl/grpo.py, rlsl/pipeline.py (grpo branch)
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 
@@ -906,6 +907,55 @@ class TestSeTPOTeacherAnchor:
         t._apply_teacher_anchor(samples)
         assert calls == []
         assert all(s["advantage"] == 0.0 for s in samples)
+
+    def test_token_kl_boost_uses_score_endpoint(self):
+        # fusion-mlx#1779 /v1/score: agreement = exp(mean per-token logprob).
+        calls = []
+
+        class _ScoreClient:
+            def score(self, model, prompt, completion, **kw):
+                calls.append((model, prompt, completion))
+                if "bad" in completion:
+                    raise RuntimeError("score down")
+                return {"logprob": -1.0, "token_count": 2, "per_token": [-0.5, -1.5]}
+
+        t = self._trainer(
+            teacher_model="teacher-x", teacher_lambda=0.5, teacher_token_kl=True
+        )
+        t._client = _ScoreClient()
+        samples = self._samples()
+        samples[0]["completion"] = "bad attempt 0"
+        t._apply_teacher_anchor(samples)
+        low = [s for s in samples if s["prompt"] == "p_low"]
+        high = [s for s in samples if s["prompt"] == "p_high"]
+        assert all(s["completion"] in [c for _, _, c in calls] for s in low)
+        assert all(not s.get("teacher_gated") for s in high)
+        boosted = [s for s in low if "bad" not in s["completion"]]
+        failed = [s for s in low if "bad" in s["completion"]]
+        for s in boosted:
+            assert s["teacher_agreement"] == pytest.approx(math.exp(-1.0))
+            assert s["advantage"] == pytest.approx(-0.5 + 0.5 * math.exp(-1.0))
+        assert len(failed) == 1
+        assert failed[0]["advantage"] == -0.5
+        assert "teacher_gated" not in failed[0]
+
+    def test_token_kl_no_reference_generation(self):
+        # token mode never calls _teacher_generate (no reference sampling).
+
+        class _ScoreClient:
+            def score(self, model, prompt, completion, **kw):
+                return {"logprob": 0.0, "token_count": 1, "per_token": [0.0]}
+
+        t = self._trainer(
+            teacher_model="teacher-x", teacher_lambda=0.5, teacher_token_kl=True
+        )
+        t._client = _ScoreClient()
+        t._teacher_generate = lambda prompt: (_ for _ in ()).throw(
+            AssertionError("reference generation must not run in token-kl mode")
+        )
+        samples = self._samples()
+        t._apply_teacher_anchor(samples)
+        assert all(s.get("teacher_gated") for s in samples if s["prompt"] == "p_low")
 
 
 def _read_rows(dest):

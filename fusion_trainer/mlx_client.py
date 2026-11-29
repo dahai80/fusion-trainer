@@ -341,6 +341,40 @@ class MLXFineTuneClient:
         )
         return completions
 
+    def score(
+        self,
+        model_id: str,
+        prompt: str,
+        completion: str,
+        *,
+        timeout: float = 120.0,
+    ) -> dict[str, Any]:
+        """Teacher-forced scoring via fusion-mlx /v1/score (upstream #1779).
+
+        Returns {"logprob", "token_count", "per_token"}: per-token logprobs of
+        `completion` conditioned on `prompt` under the loaded model. Raw
+        tokenizer encode on both spans, NO chat template — the caller owns any
+        templating. Deterministic for repeated identical inputs (standalone
+        forward outside the scheduler batch).
+        """
+        result = self._request(
+            "POST",
+            f"{self._base}/v1/score",
+            json_body={"model": model_id, "prompt": prompt, "completion": completion},
+            timeout=timeout,
+        )
+        if not isinstance(result, dict) or "per_token" not in result:
+            raise MLXFineTuneError(
+                f"/v1/score returned unexpected payload for {model_id}"
+            )
+        logger.info(
+            "score model=%s tokens=%d logprob=%.4f",
+            model_id,
+            result.get("token_count", 0),
+            result.get("logprob", 0.0),
+        )
+        return result
+
     def chat_completions_with_usage(
         self,
         model_id: str,

@@ -441,6 +441,19 @@ class RLSLConfig:
     not an exact forward-KL loss (token-level weighting needs engine
     logprobs, fusion-mlx#1756). Off by default."""
 
+    teacher_token_kl: bool = False
+    """Token-level reverse-KL teacher term (SeTPO, fusion-mlx#1779).
+
+    When teacher_model is set and this is on, the completion-level difflib
+    agreement is REPLACED by a token-level teacher endorsement score: the
+    engine's /v1/score endpoint scores each gated student completion under
+    the teacher (per-token logprobs), and agreement = exp(mean per-token
+    logprob) — the teacher's geometric-mean probability of the student's
+    tokens, in (0, 1], same scale as the difflib bonus. Higher teacher
+    probability = smaller KL(student||teacher) direction. Raw-text scoring
+    (no chat template) applied identically to every sample, so the relative
+    signal stays deterministic. Off by default."""
+
     # Logging
     log_every: int = 10
     save_every: int = 200
