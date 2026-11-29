@@ -5,7 +5,9 @@ updated: 2026-11-29
 ## 1.0.0rc53 (2026-11-29)
 
 - SeTPO token-level teacher KL term (#128, PR #144): `teacher_token_kl` mode scores gated low-reward student completions under the teacher via the engine's `/v1/score` endpoint (fusion-mlx#1779); agreement = exp(mean per-token logprob). Replaces the difflib completion-level proxy with a real token-level signal, same advantage-bonus scale, per-sample fail-soft. `MLXFineTuneClient.score()` added. 963 tests.
-- #133 office pilot closed honestly: office_execute execution reward shipped (PR #143), RFT round eval'd, contract gate REJECTED (overall 0.7812 < 0.80; OB-ROBUST-SURFACE-PERTURBATION flip; token-cost +21.6%), wilson gate discard + claims row CL-035.# Changelog
+- #133 office pilot closed honestly: office_execute execution reward shipped (PR #143), RFT round eval'd, contract gate REJECTED (overall 0.7812 < 0.80; OB-ROBUST-SURFACE-PERTURBATION flip; token-cost +21.6%), wilson gate discard + claims row CL-035.
+
+# Changelog
 
 ## [1.0.0rc52] - 2026-11-29
 
