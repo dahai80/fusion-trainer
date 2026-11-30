@@ -15,6 +15,7 @@ converts fusion-eval trajectory exports into training-ready files.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -1693,6 +1694,119 @@ skills_app = typer.Typer(
 app.add_typer(skills_app, name="skills")
 contracts_app = typer.Typer(help="Office-pilot contract gates (#133)")
 app.add_typer(contracts_app, name="contracts")
+
+
+@app.command(name="distill")
+def distill(
+    prompts: str = typer.Option(
+        ...,
+        "--prompts",
+        help="Prompt jsonl for on-policy sampling ({\"prompt\": ...} rows or plain text lines)",
+    ),
+    student: str = typer.Option(
+        ...,
+        "--student",
+        help="Student model id (sft.model; sampled + trained)",
+    ),
+    teacher: str = typer.Option(
+        ...,
+        "--teacher",
+        help="Teacher model id scoring student rollouts via /v1/score",
+    ),
+    iterations: int = typer.Option(
+        1,
+        "--iterations",
+        help="Distillation rounds (sample -> score -> top-k -> SFT per round)",
+    ),
+    group_size: int = typer.Option(
+        4,
+        "--group-size",
+        help="Rollouts sampled per prompt (Tinker reference: 4)",
+    ),
+    top_k: int = typer.Option(
+        2,
+        "--top-k",
+        help="Most teacher-endorsed rollouts kept per prompt for the SFT stage",
+    ),
+    response_length: int = typer.Option(
+        512,
+        "--response-length",
+        help="Max sampled completion tokens per rollout",
+    ),
+    learning_rate: float = typer.Option(
+        1e-5,
+        "--learning-rate",
+        help="SFT learning rate for the distillation adapter",
+    ),
+    lora_rank: int = typer.Option(
+        32,
+        "--lora-rank",
+        help="LoRA rank (Tinker reference for distillation: 128)",
+    ),
+    run_name: str = typer.Option(
+        "distill_onpolicy",
+        "--run-name",
+        help="Run name for the experiment record",
+    ),
+    output_dir: str = typer.Option(
+        "",
+        "--output-dir",
+        help="Output dir (default: runtime_cache/<run_name>)",
+    ),
+    mlx_port: int = typer.Option(
+        11434,
+        "--mlx-port",
+        envvar="FUSION_MLX_PORT",
+        help="fusion-mlx engine port (direct engine; /v1/score is not gateway-proxied)",
+    ),
+):
+    """On-policy distillation (issue #145, Tinker recipe).
+
+    Student samples rollouts on-policy (temperature 1.0); the teacher scores
+    the student's own tokens via the engine's /v1/score endpoint; the most
+    teacher-endorsed rollouts per prompt are staged as SFT rows. No
+    correctness reward — teacher endorsement is the only supervision.
+    """
+    from fusion_trainer.config import (
+        DatasetConfig,
+        RLSLConfig,
+        SFTConfig,
+        TrainerConfig,
+    )
+    from fusion_trainer.distill import OnPolicyDistiller, load_prompts
+
+    prompt_list = load_prompts(prompts)
+    if not prompt_list:
+        raise typer.BadParameter(f"no prompts loaded from {prompts}")
+    out = output_dir or f"runtime_cache/{run_name}"
+    tc = TrainerConfig(
+        dataset=DatasetConfig(path=str(Path(prompts).resolve())),
+        sft=SFTConfig(
+            model=student,
+            method="lora",
+            lora_rank=lora_rank,
+            lora_alpha=float(lora_rank * 2),
+            gradient_checkpointing=True,
+            output_dir=str(Path(out).resolve()),
+        ),
+        rlsl=RLSLConfig(
+            method="grpo",
+            grpo_backend="rft",
+            sandbox_mode="auto",
+            teacher_model=teacher,
+            group_size=group_size,
+            reward_top_k=top_k,
+            grpo_iterations=iterations,
+            response_length=response_length,
+            learning_rate=learning_rate,
+            run_name=run_name,
+        ),
+        mlx_port=mlx_port,
+    )
+    result = OnPolicyDistiller(tc).train(prompt_list)
+    print(json.dumps(result, ensure_ascii=False, default=str, indent=2))
+    if result.get("status") != "completed":
+        raise typer.Exit(1)
 
 
 @contracts_app.command(name="gate")
