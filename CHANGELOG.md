@@ -1,11 +1,23 @@
+---
+doc_id: fusion-trainer/changelog
+product: fusion-trainer
+class: platform
+entry: service
+doc_type: changelog
+title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
+audience: engineer
+status: draft
 version: 1.0.0rc53
 updated: 2026-11-29
+owner: "@dahai"
+source_of_truth:
+  - CHANGELOG.md
 ---
 
 ## 1.0.0rc53 (2026-11-29)
 
 - SeTPO token-level teacher KL term (#128, PR #144): `teacher_token_kl` mode scores gated low-reward student completions under the teacher via the engine's `/v1/score` endpoint (fusion-mlx#1779); agreement = exp(mean per-token logprob). Replaces the difflib completion-level proxy with a real token-level signal, same advantage-bonus scale, per-sample fail-soft. `MLXFineTuneClient.score()` added. 963 tests.
-- #133 office pilot closed honestly: office_execute execution reward shipped (PR #143), RFT round eval'd, contract gate REJECTED (overall 0.7812 < 0.80; OB-ROBUST-SURFACE-PERTURBATION flip; token-cost +21.6%), wilson gate discard + claims row CL-035.
+- #133 office pilot closed honestly: office_execute execution reward shipped (PR #143), RFT round eval'd, contract gate REJECTED (overall 0.7812 < 0.80; must-not-flip regression on the surface-perturbation twin probe; token-cost +21.6%), wilson gate discard + claims row CL-035.
 
 # Changelog
 
