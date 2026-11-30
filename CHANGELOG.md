@@ -7,8 +7,8 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc53
-updated: 2026-11-29
+version: 1.0.0rc54
+updated: 2026-11-30
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -20,6 +20,12 @@ source_of_truth:
 - #133 office pilot closed honestly: office_execute execution reward shipped (PR #143), RFT round eval'd, contract gate REJECTED (overall 0.7812 < 0.80; must-not-flip regression on the surface-perturbation twin probe; token-cost +21.6%), wilson gate discard + claims row CL-035.
 
 # Changelog
+
+## 1.0.0rc54 (2026-11-30)
+
+- On-policy distillation (#145, PR #146): `ft distill` + `OnPolicyDistiller` — student samples rollouts on-policy (temperature 1.0), teacher scores student tokens via `/v1/score` (`teacher_score` reward plugin, fail-visible + eviction warm+retry, live-verified), top teacher-endorsed rollouts staged as SFT rows. Exact per-token KL loss tracked upstream fusion-mlx#1787. 978 tests.
+- CHANGELOG frontmatter restored (rc53 edit had dropped the doc-contract keys).
+
 
 ## [1.0.0rc52] - 2026-11-29
 
