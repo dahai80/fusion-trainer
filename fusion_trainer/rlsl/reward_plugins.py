@@ -424,6 +424,69 @@ def reward_efficiency_budget(sample: dict, completion: str, args: dict) -> float
     return score
 
 
+# ---------------------------------------------------------------------------
+# teacher_score — on-policy distillation reward (issue #145)
+# ---------------------------------------------------------------------------
+
+_SCORE_CLIENTS: dict[int, MLXFineTuneClient] = {}
+
+
+def _score_client(port: int) -> MLXFineTuneClient:
+    """Cached pooled client per engine port (scoring happens per rollout)."""
+    if port not in _SCORE_CLIENTS:
+        _SCORE_CLIENTS[port] = MLXFineTuneClient(port=port)
+    return _SCORE_CLIENTS[port]
+
+
+def reward_teacher_score(sample: dict, completion: str, args: dict) -> float:
+    """Teacher endorsement of a STUDENT rollout (issue #145, Tinker recipe).
+
+    args: {"model": <teacher model id>, optional "port": engine port}.
+    The engine's /v1/score endpoint (fusion-mlx#1779) returns per-token
+    logprobs of the completion under the teacher; the reward is
+    exp(mean per-token logprob) — the teacher's geometric-mean probability
+    of the student's tokens, in (0, 1]. No correctness signal; KL-style
+    teacher supervision only. Fail-visible: any error (no model, engine
+    down, empty per_token) is 0.0 with a loud log, never a fabricated pass.
+    """
+    import math
+
+    from ..mlx_client import MLXFineTuneError
+
+    model = str(args.get("model", "") or "")
+    if not model:
+        logger.warning("teacher_score: no teacher model in args — reward 0.0")
+        return 0.0
+    prompt = str(sample.get("prompt", "") or "")
+    try:
+        client = _score_client(int(args.get("port", 11434)))
+        try:
+            scored = client.score(model, prompt, completion)
+        except MLXFineTuneError as exc:
+            # Engine may have evicted the teacher (LRU pressure) or never
+            # loaded it — a bare 409 would silently zero every reward and
+            # fake a zero-signal distillation run. Warm the teacher with a
+            # one-token chat (auto-load) and retry scoring once; anything
+            # else still fails visible.
+            if getattr(exc, "status_code", None) != 409:
+                raise
+            logger.info("teacher_score: model %s not loaded — warming via chat", model)
+            client.chat_completions(
+                model, [{"role": "user", "content": "ping"}], max_tokens=1
+            )
+            scored = client.score(model, prompt, completion)
+        per_token = [float(x) for x in scored.get("per_token", [])]
+        if not per_token:
+            raise ValueError("score returned empty per_token")
+        agreement = math.exp(sum(per_token) / len(per_token))
+    except Exception as exc:
+        logger.warning("teacher_score failed (%s) — reward 0.0", exc)
+        return 0.0
+    score = max(0.0, min(1.0, agreement))
+    logger.info("teacher_score model=%s tokens=%d reward=%.4f", model, len(per_token), score)
+    return score
+
+
 register_reward_fn("office_xlsx", reward_office_xlsx)
 register_reward_fn("office_docx", reward_office_docx)
 register_reward_fn("office_pptx", reward_office_pptx)
@@ -434,3 +497,4 @@ register_reward_fn("efficiency_budget", reward_efficiency_budget)
 from .office_execute import office_execute_reward
 
 register_reward_fn("office_execute", office_execute_reward)
+register_reward_fn("teacher_score", reward_teacher_score)
