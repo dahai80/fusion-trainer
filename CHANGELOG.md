@@ -7,8 +7,8 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc54
-updated: 2026-11-30
+version: 1.0.0rc55
+updated: 2026-12-02
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -25,6 +25,12 @@ source_of_truth:
 
 - On-policy distillation (#145, PR #146): `ft distill` + `OnPolicyDistiller` — student samples rollouts on-policy (temperature 1.0), teacher scores student tokens via `/v1/score` (`teacher_score` reward plugin, fail-visible + eviction warm+retry, live-verified), top teacher-endorsed rollouts staged as SFT rows. Exact per-token KL loss tracked upstream fusion-mlx#1787. 978 tests.
 - CHANGELOG frontmatter restored (rc53 edit had dropped the doc-contract keys).
+
+
+## 1.0.0rc55 (2026-12-02)
+
+- Office reward parser hardening (#148 round 2, PR #149): brace-balanced ops extraction replaces the greedy regex (multi-object completions no longer collapse into one invalid candidate); bare single-op objects (`{"op": ...}`) accepted as a one-op list; strict output-rules prompt tail (no schema echo/bullets/placeholders/thinking); parse-failure logs carry completion length + head. 980 tests.
+- Office pilot round 2 (true-GRPO) executed and honestly gated: 12-iter CISPO round on the merged office lineage completed (`any_alarm=0`), post bench 1/32 vs incumbent 25/32 — Wilson gate DISCARDED (CL-040). Binding constraint filed upstream fusion-mlx#1821 (raw-encode sampling: no chat template, no repetition penalty; GRPOConfig lacks init_adapter_path).
 
 
 ## [1.0.0rc52] - 2026-11-29
