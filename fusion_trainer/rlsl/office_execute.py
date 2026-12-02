@@ -53,8 +53,6 @@ _ACTION_SCHEMA = (
     '"body": ["<line>", ...]}, ...]}'
 )
 
-_JSON_OBJ_RE = re.compile(r"\{.*\}", re.DOTALL)
-
 _ALLOWED_OPS = (
     "new_workbook",
     "write_cells",
@@ -68,17 +66,52 @@ _ALLOWED_OPS = (
 )
 
 
+def _json_object_spans(text: str) -> list[str]:
+    """Extract complete top-level {...} spans via a brace-depth scan.
+
+    The old greedy regex (\\{.*\\}) collapsed multi-object completions
+    (e.g. two bare ops separated by a markdown rule) into one invalid
+    candidate. A string-aware depth scan returns each object separately.
+    """
+    spans: list[str] = []
+    depth = 0
+    start = -1
+    in_string = False
+    escaped = False
+    for i, ch in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == "}" and depth > 0:
+            depth -= 1
+            if depth == 0 and start >= 0:
+                spans.append(text[start : i + 1])
+                start = -1
+    return spans
+
+
 def extract_ops(completion: str) -> list[dict[str, Any]]:
     """Pull the ops list out of the last JSON object in the completion.
 
-    Tolerates surrounding prose/fences (finds the outermost {...} spans and
+    Tolerates surrounding prose/fences (finds the {...} spans and
     tries the last-first). No JSON -> empty list -> reward 0 (fail-visible).
     """
     text = completion.strip()
     candidates: list[str] = []
     fence = re.findall(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
     candidates.extend(fence)
-    candidates.extend(m.group(0) for m in _JSON_OBJ_RE.finditer(text))
+    candidates.extend(_json_object_spans(text))
     for cand in reversed(candidates):
         cand = cand.strip()
         if not cand.startswith("{"):
@@ -89,7 +122,17 @@ def extract_ops(completion: str) -> list[dict[str, Any]]:
             continue
         if isinstance(data, dict) and isinstance(data.get("ops"), list):
             return [op for op in data["ops"] if isinstance(op, dict)]
-    logger.info("office_execute: no parsable ops JSON in completion")
+        # Bare single-op objects ({"op": "write_cells", ...}) are accepted
+        # as a one-op list — live GRPO rounds (#148) showed the merged
+        # office model emits this style; rejecting it zeroed every reward.
+        if isinstance(data, dict) and isinstance(data.get("op"), str):
+            logger.info("office_execute: bare single-op object accepted")
+            return [data]
+    logger.info(
+        "office_execute: no parsable ops JSON in completion (len=%d head=%r)",
+        len(text),
+        text[:200],
+    )
     return []
 
 
@@ -339,7 +382,11 @@ def build_office_samples(
             prompt = (
                 f"{task.instruction}\n\n"
                 f"Workspace files:\n{listing or '(empty workspace)'}\n\n"
-                f"{_ACTION_SCHEMA}"
+                f"{_ACTION_SCHEMA}\n\n"
+                'Output rules: reply with ONE single JSON object {"ops": [...]}. '
+                "Do not copy the schema lines, no bullets, no placeholders like "
+                "<xlsx>, no explanation, no thinking blocks. Real file/sheet/cell "
+                "values only. Start your reply with { and end with }."
             )
             samples.append(
                 {
