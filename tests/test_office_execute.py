@@ -4,7 +4,9 @@ import json
 
 import pytest
 
-fusion_bench = pytest.importorskip("fusion_bench", reason="workspace sibling, absent in CI")
+fusion_bench = pytest.importorskip(
+    "fusion_bench", reason="workspace sibling, absent in CI"
+)
 
 from fusion_trainer.rlsl.office_execute import (
     apply_ops,
@@ -29,6 +31,16 @@ def test_extract_ops_from_fenced_json():
 def test_extract_ops_empty_on_garbage():
     assert extract_ops("no json here at all") == []
     assert extract_ops('{"other": 1}') == []
+
+
+def test_extract_ops_accepts_bare_single_op():
+    ops = extract_ops('{"op": "write_cells", "file": "a.xlsx", "cells": {}}')
+    assert ops == [{"op": "write_cells", "file": "a.xlsx", "cells": {}}]
+
+
+def test_extract_ops_prefers_ops_list_over_bare_op():
+    ops = extract_ops('{"ops": [{"op": "add_sheet", "name": "S"}], "op": "x"}')
+    assert ops == [{"op": "add_sheet", "name": "S"}]
 
 
 def test_apply_ops_write_formula_and_grade(tmp_path):
