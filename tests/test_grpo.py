@@ -1069,6 +1069,45 @@ class TestRewardCapture:
         assert rows[0]["completion_chars"] == len("<answer>5</answer>")
         assert rows[0]["prompt_key"] and rows[0]["seq"] == 1
 
+    def test_office_capture_records_parser_status(self, tmp_path, monkeypatch):
+        import httpx
+
+        import fusion_trainer.rlsl.reward_server as reward_server
+        from fusion_trainer.rlsl.reward_server import RewardServer
+
+        monkeypatch.setattr(
+            reward_server,
+            "reward_completion",
+            lambda sample, completion, mode, scale: 0.0,
+        )
+        capture = tmp_path / "reward_rollouts.jsonl"
+        dataset = [
+            {
+                "prompt": "office",
+                "reward": {"plugin": "office_execute"},
+            }
+        ]
+        srv = RewardServer(dataset, mode="auto", capture_path=str(capture))
+        endpoint = srv.start()
+        try:
+            resp = httpx.post(
+                endpoint,
+                json={
+                    "prompt": "office",
+                    "completions": [
+                        '{"ops": [{"op": "add_sheet", "name": "Summary"}]}',
+                        "not json",
+                    ],
+                },
+                timeout=5.0,
+                trust_env=False,
+            )
+            assert resp.status_code == 200
+        finally:
+            srv.stop()
+        rows = [json.loads(line) for line in capture.read_text().splitlines()]
+        assert [row["parsed_ok"] for row in rows] == [True, False]
+
     def test_capture_failure_never_fails_scoring(self, tmp_path):
         import httpx
 

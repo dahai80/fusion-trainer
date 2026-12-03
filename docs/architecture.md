@@ -74,7 +74,7 @@ The trainer talks to MLX exclusively over HTTP (`/admin/api/fine-tune/*`, `/api/
 
 ### GRPO
 
-`rft` backend (default): on-policy sample -> sandbox score -> top-k -> SFT/LoRA job via `/admin/api/fine-tune/jobs`. `grpo` backend: fusion-mlx runs policy gradient server-side via `/api/fine-tune/grpo/jobs` and calls the local `reward_server.py`. Code-mode reward executes model output under the macOS seatbelt sandbox (`sandbox-exec`: network denied, reads confined, timeout kill) and requires `FUSION_CODE_SANDBOX_TRUSTED=1`; non-macOS falls back to rlimits with a loud warning.
+`rft` backend (default): on-policy sample -> sandbox score -> top-k -> SFT/LoRA job via `/admin/api/fine-tune/jobs`. `grpo` backend: fusion-mlx runs policy gradient server-side via `/api/fine-tune/grpo/jobs` and calls the local `reward_server.py`. True-GRPO runs write optional `reward_rollouts.jsonl` telemetry under the run output directory. Each row records reward, completion length, and `parsed_ok` for `office_execute` samples; non-office samples use `null`, keeping parser status independent from reward. Code-mode reward executes model output under the macOS seatbelt sandbox (`sandbox-exec`: network denied, reads confined, timeout kill) and requires `FUSION_CODE_SANDBOX_TRUSTED=1`; non-macOS falls back to rlimits with a loud warning.
 
 ### Publish & merge
 
