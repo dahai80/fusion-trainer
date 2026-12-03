@@ -41,7 +41,9 @@ def _parsed_ok(sample: dict[str, Any], completion: str) -> bool | None:
         return None
     from .office_execute import extract_ops
 
-    return bool(extract_ops(completion))
+    # Parse success, decoupled from reward: an empty ops list (`{"ops": []}`)
+    # is well-formed model output (a refusal to act), not a parse failure.
+    return extract_ops(completion) is not None
 
 
 # Capability plan 3.1: sandbox_mode="bench" routes scoring through the
@@ -340,8 +342,12 @@ class RewardServer:
                             with server_ref._capture_lock:
                                 server_ref._capture_seq += 1
                                 seq = server_ref._capture_seq
-                            with open(server_ref._capture_path, "a", encoding="utf-8") as fh:
-                                for i, (c, r) in enumerate(zip(completions, rewards, strict=False)):
+                            with open(
+                                server_ref._capture_path, "a", encoding="utf-8"
+                            ) as fh:
+                                for i, (c, r) in enumerate(
+                                    zip(completions, rewards, strict=False)
+                                ):
                                     fh.write(
                                         json.dumps(
                                             {

@@ -1097,6 +1097,7 @@ class TestRewardCapture:
                     "completions": [
                         '{"ops": [{"op": "add_sheet", "name": "Summary"}]}',
                         "not json",
+                        '{"ops": []}',
                     ],
                 },
                 timeout=5.0,
@@ -1106,7 +1107,7 @@ class TestRewardCapture:
         finally:
             srv.stop()
         rows = [json.loads(line) for line in capture.read_text().splitlines()]
-        assert [row["parsed_ok"] for row in rows] == [True, False]
+        assert [row["parsed_ok"] for row in rows] == [True, False, True]
 
     def test_capture_failure_never_fails_scoring(self, tmp_path):
         import httpx

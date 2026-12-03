@@ -28,9 +28,15 @@ def test_extract_ops_from_fenced_json():
     assert ops == [{"op": "add_sheet", "name": "S"}]
 
 
-def test_extract_ops_empty_on_garbage():
-    assert extract_ops("no json here at all") == []
-    assert extract_ops('{"other": 1}') == []
+def test_extract_ops_none_on_garbage():
+    assert extract_ops("no json here at all") is None
+    assert extract_ops('{"other": 1}') is None
+    assert extract_ops("") is None
+
+
+def test_extract_ops_empty_ops_list_is_parse_success():
+    assert extract_ops('{"ops": []}') == []
+    assert extract_ops('```json\n{"ops": []}\n```') == []
 
 
 def test_extract_ops_accepts_bare_single_op():
