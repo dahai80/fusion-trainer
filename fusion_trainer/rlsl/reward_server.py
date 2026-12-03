@@ -32,6 +32,18 @@ logger = logging.getLogger(__name__)
 
 _REWARD_PATH = "/reward"
 
+
+def _parsed_ok(sample: dict[str, Any], completion: str) -> bool | None:
+    spec = sample.get("reward")
+    if not isinstance(spec, dict):
+        return None
+    if str(spec.get("plugin", "")) != "office_execute":
+        return None
+    from .office_execute import extract_ops
+
+    return bool(extract_ops(completion))
+
+
 # Capability plan 3.1: sandbox_mode="bench" routes scoring through the
 # fusion-bench task API (bench-as-GRPO-verifier). A sample must carry a
 # `bench_task` id; the per-completion scoring call goes through the
@@ -338,6 +350,7 @@ class RewardServer:
                                                 "prompt_key": key,
                                                 "reward": r,
                                                 "completion_chars": len(c),
+                                                "parsed_ok": _parsed_ok(sample, c),
                                                 "mode": mode,
                                                 "ts": time.time(),
                                             }
