@@ -115,6 +115,7 @@ class RewardServer:
         prompt_miss_action: str = "warn",
         monitor: Any = None,
         bench_client: Any = None,
+        capture_path: str | None = None,
     ):
         self._mode = mode
         self._scale = scale
@@ -162,6 +163,14 @@ class RewardServer:
         # feeds the reward-drift / length-inflation / format-gaming detectors.
         self.monitor = monitor
         self._batch_count = 0
+        # trainer#150 step-0: rollout-level capture. Every scored completion
+        # lands as one JSONL line (batch/slot/prompt_key/reward/length) so a
+        # run's reward signal is auditable after the fact — the engine job
+        # record only carries the final progress snapshot, which left the
+        # round-2/#1822 smoke uninterpretable (mean_reward 0.0, no evidence).
+        self._capture_path = capture_path
+        self._capture_lock = threading.Lock()
+        self._capture_seq = 0
 
     @property
     def endpoint(self) -> str:
@@ -290,8 +299,7 @@ class RewardServer:
                         # constant.
                         try:
                             rewards = [
-                                scorer.score(sample, c, call_scale)
-                                for c in completions
+                                scorer.score(sample, c, call_scale) for c in completions
                             ]
                         except Exception as exc:
                             server_ref.bench_degraded = True
@@ -301,7 +309,9 @@ class RewardServer:
                                 exc,
                             )
                             rewards = [
-                                reward_completion(sample, c, mode="auto", scale=call_scale)
+                                reward_completion(
+                                    sample, c, mode="auto", scale=call_scale
+                                )
                                 for c in completions
                             ]
                     else:
@@ -313,6 +323,33 @@ class RewardServer:
                     if monitor is not None:
                         batch_no[0] += 1
                         monitor.observe(batch_no[0], rewards, completions)
+                    if server_ref._capture_path:
+                        try:
+                            with server_ref._capture_lock:
+                                server_ref._capture_seq += 1
+                                seq = server_ref._capture_seq
+                            with open(server_ref._capture_path, "a", encoding="utf-8") as fh:
+                                for i, (c, r) in enumerate(zip(completions, rewards, strict=False)):
+                                    fh.write(
+                                        json.dumps(
+                                            {
+                                                "seq": seq,
+                                                "slot": i,
+                                                "prompt_key": key,
+                                                "reward": r,
+                                                "completion_chars": len(c),
+                                                "mode": mode,
+                                                "ts": time.time(),
+                                            }
+                                        )
+                                        + "\n"
+                                    )
+                        except OSError as exc:
+                            # Capture is best-effort telemetry: a write failure
+                            # must never fail a scoring request.
+                            logger.warning(
+                                "reward-server: rollout capture failed: %s", exc
+                            )
                     payload = json.dumps({"rewards": rewards}).encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")

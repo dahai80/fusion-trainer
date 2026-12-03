@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import types
 from pathlib import Path
 
 import pytest
@@ -1034,3 +1035,97 @@ class TestTeacherDemoMix:
         dest = t._stage_sft(plain, iteration=1)
         rows = _read_rows(dest)
         assert len(rows) == 3  # no references carried — zero demo rows, no error
+
+
+class TestRewardCapture:
+    """trainer#150: rollout-level capture + reward trajectory in the result."""
+
+    def test_reward_server_captures_rollouts(self, tmp_path):
+        import httpx
+
+        from fusion_trainer.rlsl.reward_server import RewardServer
+
+        capture = tmp_path / "reward_rollouts.jsonl"
+        dataset = [{"prompt": "2+3=?", "answer": "5"}]
+        srv = RewardServer(dataset, mode="math", scale=1.0, capture_path=str(capture))
+        endpoint = srv.start()
+        try:
+            resp = httpx.post(
+                endpoint,
+                json={
+                    "prompt": "2+3=?",
+                    "completions": ["<answer>5</answer>", "<answer>7</answer>"],
+                },
+                timeout=5.0,
+                trust_env=False,
+            )
+            assert resp.status_code == 200
+        finally:
+            srv.stop()
+        rows = [json.loads(line) for line in capture.read_text().splitlines()]
+        assert len(rows) == 2
+        assert [r["slot"] for r in rows] == [0, 1]
+        assert rows[0]["reward"] == 1.0 and rows[1]["reward"] == 0.0
+        assert rows[0]["completion_chars"] == len("<answer>5</answer>")
+        assert rows[0]["prompt_key"] and rows[0]["seq"] == 1
+
+    def test_capture_failure_never_fails_scoring(self, tmp_path):
+        import httpx
+
+        from fusion_trainer.rlsl.reward_server import RewardServer
+
+        # A directory path forces the JSONL open() to fail; scoring must
+        # still return 200 with correct rewards (capture is best-effort).
+        srv = RewardServer(
+            [{"prompt": "2+3=?", "answer": "5"}],
+            mode="math",
+            capture_path=str(tmp_path),
+        )
+        endpoint = srv.start()
+        try:
+            resp = httpx.post(
+                endpoint,
+                json={"prompt": "2+3=?", "completions": ["<answer>5</answer>"]},
+                timeout=5.0,
+                trust_env=False,
+            )
+            assert resp.status_code == 200
+            assert resp.json()["rewards"] == [1.0]
+        finally:
+            srv.stop()
+
+    def test_ingest_appends_reward_trajectory(self):
+        from fusion_trainer.rlsl.grpo import GRPOTrainer
+
+        events = [
+            {
+                "type": "grpo_step",
+                "iter": 1,
+                "loss": 0.5,
+                "mean_reward": 0.1,
+                "mean_ratio": 1.0,
+                "n_samples": 24,
+            },
+            {
+                "type": "grpo_step",
+                "iter": 2,
+                "loss": 0.4,
+                "mean_reward": 0.3,
+                "mean_ratio": 0.9,
+                "n_samples": 24,
+            },
+        ]
+
+        class FakeExp:
+            def __init__(self):
+                self.calls = []
+
+            def log_metrics(self, step, metrics):
+                self.calls.append((step, metrics))
+
+        exp = FakeExp()
+        traj: list[float] = []
+        dummy_self = types.SimpleNamespace(on_event=None)
+        GRPOTrainer._ingest_grpo_progress(dummy_self, {}, events, exp, traj)
+        assert traj == [0.1, 0.3]
+        assert len(exp.calls) == 2

@@ -351,11 +351,16 @@ class GRPOTrainer:
             prompt_miss_action=miss_action,
             monitor=monitor,
             bench_client=bench_client,
+            capture_path=str(self._output_dir / "reward_rollouts.jsonl"),
         )
         endpoint = reward_server.start()
         final_status = "completed"
         last_adapter = ""
         job_id = ""
+        # trainer#150: per-iteration mean rewards streamed by the engine's
+        # grpo_step events, surfaced in the result payload (the engine job
+        # record only keeps the final snapshot — round-2's 0.0 was ambiguous).
+        reward_trajectory: list[float] = []
         try:
             cfg = {
                 "group_size": g,
@@ -402,7 +407,9 @@ class GRPOTrainer:
             try:
                 final_job = self._client.wait_for_grpo_job(
                     job_id,
-                    on_progress=lambda j, ev: self._ingest_grpo_progress(j, ev, exp),
+                    on_progress=lambda j, ev: self._ingest_grpo_progress(
+                        j, ev, exp, reward_trajectory
+                    ),
                     poll_interval=2.0,
                     is_canceled=getattr(self, "is_canceled", None),
                 )
@@ -450,6 +457,8 @@ class GRPOTrainer:
             "adapter_path": last_adapter,
             "adapter_name": self._adapter_name,
             "output_dir": str(self._output_dir),
+            "reward_trajectory": reward_trajectory,
+            "final_mean_reward": reward_trajectory[-1] if reward_trajectory else 0.0,
             "hacking_metrics": monitor.snapshot(),
             "bench_degraded": bool(reward_server.bench_degraded),
             "note": "true policy-gradient GRPO via fusion-mlx #363 Phase 2",
@@ -460,6 +469,7 @@ class GRPOTrainer:
         job: dict[str, Any],
         new_events: list[dict[str, Any]],
         exp_logger: ExperimentLogger,
+        reward_trajectory: list[float] | None = None,
     ) -> None:
         """Stream fusion-mlx GRPO grpo_step events into ExperimentLogger."""
         for ev in new_events:
@@ -468,6 +478,8 @@ class GRPOTrainer:
                 self.on_event(dict(ev))
             if etype == "grpo_step":
                 step = ev.get("iter", 0)
+                if reward_trajectory is not None:
+                    reward_trajectory.append(float(ev.get("mean_reward", 0.0)))
                 exp_logger.log_metrics(
                     step=step,
                     metrics={
