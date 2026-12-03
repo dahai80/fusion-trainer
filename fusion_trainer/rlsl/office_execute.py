@@ -101,11 +101,13 @@ def _json_object_spans(text: str) -> list[str]:
     return spans
 
 
-def extract_ops(completion: str) -> list[dict[str, Any]]:
+def extract_ops(completion: str) -> list[dict[str, Any]] | None:
     """Pull the ops list out of the last JSON object in the completion.
 
     Tolerates surrounding prose/fences (finds the {...} spans and
-    tries the last-first). No JSON -> empty list -> reward 0 (fail-visible).
+    tries the last-first). No parsable ops JSON -> None (distinct from an
+    empty ops list, which is a parse success with no actions). Both score
+    reward 0 (fail-visible) on the reward path.
     """
     text = completion.strip()
     candidates: list[str] = []
@@ -133,7 +135,7 @@ def extract_ops(completion: str) -> list[dict[str, Any]]:
         len(text),
         text[:200],
     )
-    return []
+    return None
 
 
 def _get_task(task_id: str) -> Any:
