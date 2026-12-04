@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from .sandbox import reward_completion
+from .sandbox import reward_completion, reward_completion_detail
 
 logger = logging.getLogger(__name__)
 
@@ -305,6 +305,7 @@ class RewardServer:
                             # Local copy only — do NOT mutate the captured
                             # `scale` (it would persist across calls).
                             call_scale = 0.0
+                    details = [""] * len(completions)
                     if scorer is not None:
                         # 3.1 bench-as-verifier: score via the bench task API.
                         # Any bench failure degrades the WHOLE batch to the
@@ -329,10 +330,26 @@ class RewardServer:
                                 for c in completions
                             ]
                     else:
-                        rewards = [
-                            reward_completion(sample, c, mode=mode, scale=call_scale)
-                            for c in completions
-                        ]
+                        if server_ref._capture_path:
+                            # trainer#154: capture-enabled runs use the detail
+                            # variant so each rollout row carries the failure
+                            # reason verbatim (repair-episode turn-2 prompts).
+                            scored = [
+                                reward_completion_detail(
+                                    sample, c, mode=mode, scale=call_scale
+                                )
+                                for c in completions
+                            ]
+                            rewards = [r for r, _ in scored]
+                            details = [d for _, d in scored]
+                        else:
+                            details = []
+                            rewards = [
+                                reward_completion(
+                                    sample, c, mode=mode, scale=call_scale
+                                )
+                                for c in completions
+                            ]
                     breaker.record(time.monotonic() - _t0)
                     if monitor is not None:
                         batch_no[0] += 1
@@ -357,6 +374,13 @@ class RewardServer:
                                                 "reward": r,
                                                 "completion_chars": len(c),
                                                 "parsed_ok": _parsed_ok(sample, c),
+                                                "task_id": sample.get("task_id", ""),
+                                                "completion": c,
+                                                "error_detail": str(
+                                                    details[i]
+                                                    if i < len(details)
+                                                    else ""
+                                                )[:500],
                                                 "mode": mode,
                                                 "ts": time.time(),
                                             }
