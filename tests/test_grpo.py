@@ -1077,13 +1077,21 @@ class TestRewardCapture:
 
         monkeypatch.setattr(
             reward_server,
-            "reward_completion",
-            lambda sample, completion, mode, scale: 0.0,
+            "reward_completion_detail",
+            lambda sample, completion, mode="auto", scale=1.0: (
+                0.0,
+                "no parsable ops in completion"
+                if completion == "not json"
+                else "ValueError: unknown op: 'frobnicate'"
+                if "frobnicate" in completion
+                else "",
+            ),
         )
         capture = tmp_path / "reward_rollouts.jsonl"
         dataset = [
             {
                 "prompt": "office",
+                "task_id": "xlsx-demo",
                 "reward": {"plugin": "office_execute"},
             }
         ]
@@ -1108,6 +1116,14 @@ class TestRewardCapture:
             srv.stop()
         rows = [json.loads(line) for line in capture.read_text().splitlines()]
         assert [row["parsed_ok"] for row in rows] == [True, False, True]
+        # trainer#154: repair-episode fields ride along on capture rows
+        assert rows[0]["task_id"] == "xlsx-demo"
+        assert (
+            rows[0]["completion"] == '{"ops": [{"op": "add_sheet", "name": "Summary"}]}'
+        )
+        assert rows[0]["error_detail"] == ""
+        assert rows[1]["error_detail"] == "no parsable ops in completion"
+        assert rows[2]["error_detail"] == ""
 
     def test_capture_failure_never_fails_scoring(self, tmp_path):
         import httpx

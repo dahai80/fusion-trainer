@@ -248,3 +248,44 @@ def test_build_office_samples_all_apps():
     assert len(samples) == 32
     apps = {s["task_id"].split("-")[0] for s in samples}
     assert {"xlsx", "docx", "pptx"} <= apps
+
+
+def test_reward_detail_pass_includes_note():
+    from fusion_trainer.rlsl.office_execute import office_execute_reward_detail
+
+    completion = _ops_json(
+        [
+            {
+                "op": "rename_sheet",
+                "file": "data.xlsx",
+                "sheet": "Data",
+                "new_name": "Revenue",
+            }
+        ]
+    )
+    reward, detail = office_execute_reward_detail(
+        {"task_id": "xlsx-rename-sheet"}, completion, {"task_id": "xlsx-rename-sheet"}
+    )
+    assert reward == 1.0
+    assert detail
+
+
+def test_reward_detail_failure_includes_error():
+    from fusion_trainer.rlsl.office_execute import office_execute_reward_detail
+
+    completion = _ops_json([{"op": "frobnicate"}])
+    reward, detail = office_execute_reward_detail(
+        {"task_id": "xlsx-rename-sheet"}, completion, {"task_id": "xlsx-rename-sheet"}
+    )
+    assert reward == 0.0
+    assert "unknown op" in detail
+
+
+def test_reward_detail_no_ops_includes_reason():
+    from fusion_trainer.rlsl.office_execute import office_execute_reward_detail
+
+    reward, detail = office_execute_reward_detail(
+        {"task_id": "xlsx-rename-sheet"}, "not json", {"task_id": "xlsx-rename-sheet"}
+    )
+    assert reward == 0.0
+    assert detail

@@ -191,7 +191,12 @@ def reward_completion(
             )
             return 0.0
         try:
-            return max(0.0, min(1.0, float(fn(sample, completion, spec.get("args") or {})))) * scale
+            return (
+                max(
+                    0.0, min(1.0, float(fn(sample, completion, spec.get("args") or {})))
+                )
+                * scale
+            )
         except Exception as exc:
             logger.warning(
                 "reward plugin %s failed (%s) — reward 0.0 (fail-visible)",
@@ -205,6 +210,31 @@ def reward_completion(
     if sample.get("answer") or sample.get("solution"):
         return reward_math(sample, completion) * scale
     return 0.5 * scale
+
+
+def reward_completion_detail(
+    sample: dict[str, Any],
+    completion: str,
+    mode: str = "auto",
+    scale: float = 1.0,
+) -> tuple[float, str]:
+    """reward_completion with an error-detail channel for rollout capture
+    (trainer#154): the office_execute plugin reports its failure reason
+    verbatim so repair-episode turn-2 prompts can quote it. Other modes
+    return an empty detail — scoring semantics are identical."""
+    spec = sample.get("reward")
+    if (
+        mode == "auto"
+        and isinstance(spec, dict)
+        and spec.get("plugin") == "office_execute"
+    ):
+        from fusion_trainer.rlsl.office_execute import office_execute_reward_detail
+
+        reward, detail = office_execute_reward_detail(
+            sample, completion, spec.get("args") or {}
+        )
+        return max(0.0, min(1.0, reward)) * scale, detail
+    return reward_completion(sample, completion, mode=mode, scale=scale), ""
 
 
 def _registered_names() -> list[str]:

@@ -315,25 +315,26 @@ def apply_ops(workspace: Path, ops: list[dict[str, Any]], default_file: str) -> 
         logger.info("office_execute op %s file=%s", kind, file_name)
 
 
-def office_execute_reward(sample: dict, completion: str, args: dict) -> float:
-    """Materialize -> apply ops -> grade via the office-bench validator.
-
-    Any failure (no ops, unknown op, bad file, grade error) is 0.0 with a
-    loud log — never a fabricated pass. Score is the task validator's 0/1.
-    """
+def office_execute_reward_detail(
+    sample: dict, completion: str, args: dict
+) -> tuple[float, str]:
+    """Materialize -> apply ops -> grade via the office-bench validator,
+    returning (reward, detail). detail carries the failure reason (unknown
+    op, apply error, grade note) verbatim — trainer#154 repair episodes
+    build turn-2 prompts from it. Empty string on pass with no note."""
     task_id = str(args.get("task_id") or sample.get("task_id") or "")
     if not task_id:
         logger.warning("office_execute: no task_id in args/sample — reward 0.0")
-        return 0.0
+        return 0.0, "no task_id in args/sample"
     try:
         task = _get_task(task_id)
     except ValueError as exc:
         logger.warning("office_execute: %s — reward 0.0", exc)
-        return 0.0
+        return 0.0, str(exc)
     ops = extract_ops(completion)
     if not ops:
         logger.warning("office_execute task=%s: no ops — reward 0.0", task_id)
-        return 0.0
+        return 0.0, "no parsable ops in completion"
     try:
         with tempfile.TemporaryDirectory(prefix="ft-office-execute-") as tmp:
             workspace = Path(tmp)
@@ -342,10 +343,19 @@ def office_execute_reward(sample: dict, completion: str, args: dict) -> float:
             score, note = task.grade(workspace)
     except Exception as exc:
         logger.warning("office_execute task=%s failed (%s) — reward 0.0", task_id, exc)
-        return 0.0
+        return 0.0, f"{type(exc).__name__}: {exc}"
     score = float(score)
     logger.info("office_execute task=%s reward=%.1f note=%s", task_id, score, note)
-    return score
+    return score, str(note or "")
+
+
+def office_execute_reward(sample: dict, completion: str, args: dict) -> float:
+    """Materialize -> apply ops -> grade via the office-bench validator.
+
+    Any failure (no ops, unknown op, bad file, grade error) is 0.0 with a
+    loud log — never a fabricated pass. Score is the task validator's 0/1.
+    """
+    return office_execute_reward_detail(sample, completion, args)[0]
 
 
 def build_office_samples(
