@@ -470,3 +470,109 @@ def test_build_office_samples_stage_split():
     assert ss_samples[0]["reward"]["args"]["stage_split"] is True
     assert '"target": {...}, "ops": [...]' in ss_samples[0]["prompt"]
     assert "declare the target" in ss_samples[0]["prompt"]
+
+
+def test_read_cells_op_returns_records(tmp_path):
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    wb.active.title = "Data"
+    wb.save(tmp_path / "data.xlsx")
+    ops = [
+        {
+            "op": "write_cells",
+            "file": "data.xlsx",
+            "sheet": "Data",
+            "cells": {"A1": 4500, "A2": "=SUM(A1:A1)"},
+        },
+        {
+            "op": "read_cells",
+            "file": "data.xlsx",
+            "sheet": "Data",
+            "cells": ["A1", "A2", "B2:B3"],
+        },
+    ]
+    reads = apply_ops(tmp_path, ops, "data.xlsx")
+    assert len(reads) == 1
+    assert reads[0]["file"] == "data.xlsx"
+    assert reads[0]["values"]["A1"] == 4500
+    # Reads land in the workbook saved before the read; A1 value survives.
+    import openpyxl
+
+    wb = openpyxl.load_workbook(tmp_path / "data.xlsx")
+    assert wb["Data"]["A1"].value == 4500
+
+
+def test_read_cells_range_expansion_and_cap(tmp_path):
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    wb.active["A1"] = 1
+    wb.active["B2"] = 2
+    wb.save(tmp_path / "w.xlsx")
+    ops = [
+        {
+            "op": "read_cells",
+            "file": "w.xlsx",
+            "sheet": "Sheet",
+            "cells": ["A1:A2", "B2"],
+        }
+    ]
+    reads = apply_ops(tmp_path, ops, "w.xlsx")
+    assert len(reads) == 1
+    assert reads[0]["sheet"] == "Sheet"
+    assert reads[0]["values"]["A1"] == 1
+    assert reads[0]["values"]["B2"] == 2
+    assert reads[0]["values"]["A2"] is None
+
+
+def test_read_cells_fail_closed(tmp_path):
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    wb.active["A1"] = 1
+    wb.save(tmp_path / "w.xlsx")
+    # Missing sheet raises (reward path turns it into 0.0 + detail).
+    ops = [{"op": "read_cells", "file": "w.xlsx", "sheet": "Nope", "cells": ["A1"]}]
+    with pytest.raises(ValueError, match="no sheet 'Nope'"):
+        apply_ops(tmp_path, ops, "w.xlsx")
+    # Empty cells list raises.
+    with pytest.raises(ValueError, match="needs cells"):
+        apply_ops(
+            tmp_path,
+            [{"op": "read_cells", "file": "w.xlsx", "sheet": "Sheet", "cells": []}],
+            "w.xlsx",
+        )
+    # Unknown op stays rejected.
+    with pytest.raises(ValueError, match="unknown op"):
+        apply_ops(tmp_path, [{"op": "peek_cells", "file": "w.xlsx"}], "w.xlsx")
+
+
+def test_read_only_op_never_saves(tmp_path):
+    # read_cells on a workbook the ops never write must not create or
+    # modify files — read-only contract.
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    wb.active["A1"] = 7
+    wb.save(tmp_path / "w.xlsx")
+    before = (tmp_path / "w.xlsx").stat().st_mtime
+    apply_ops(
+        tmp_path,
+        [{"op": "read_cells", "file": "w.xlsx", "sheet": "Sheet", "cells": ["A1"]}],
+        "w.xlsx",
+    )
+    assert (tmp_path / "w.xlsx").stat().st_mtime == before
+    assert list(tmp_path.iterdir()) == [tmp_path / "w.xlsx"]
+
+
+def test_apply_ops_returns_empty_without_reads(tmp_path):
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    wb.active.title = "Data"
+    wb.save(tmp_path / "data.xlsx")
+    ops = [
+        {"op": "write_cells", "file": "data.xlsx", "sheet": "Data", "cells": {"A1": 1}}
+    ]
+    assert apply_ops(tmp_path, ops, "data.xlsx") == []

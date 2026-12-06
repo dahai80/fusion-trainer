@@ -51,7 +51,9 @@ _ACTION_SCHEMA = (
     '- {"op": "add_slide", "file": "<pptx>", "title": "<title>", "body": ["<line>", ...]}\n'
     '- {"op": "set_slide_title", "file": "<pptx>", "slide": <1-based index>, "title": "<new>"}\n'
     '- {"op": "new_presentation", "path": "<new pptx>", "slides": [{"title": "<t>", '
-    '"body": ["<line>", ...]}, ...]}'
+    '"body": ["<line>", ...]}, ...]}\n'
+    '- {"op": "read_cells", "file": "<xlsx>", "sheet": "<name>", '
+    '"cells": ["<ref or range>"...]} (cap 32 resolved cells)'
 )
 
 # watch-40 round-5 candidate (arXiv 2611.26069 SheetAlign stage isolation):
@@ -126,6 +128,7 @@ _ALLOWED_OPS = (
     "add_slide",
     "set_slide_title",
     "new_presentation",
+    "read_cells",
 )
 
 
@@ -284,11 +287,59 @@ def _new_pptx(path: Path, slides: list[dict[str, Any]]) -> None:
     prs.save(path)
 
 
-def apply_ops(workspace: Path, ops: list[dict[str, Any]], default_file: str) -> None:
+_READ_CELLS_CAP = 32
+
+
+def _read_cells(file_path: Path, sheet_name: str, cells: list) -> dict[str, Any]:
+    """Stage A inspect op (watch-40 round-5, arXiv 2611.26069): read the
+    declared cells (refs or A1-style ranges, capped at 32 resolved cells)
+    from one sheet into a deterministic record. Read-only — the workbook
+    is never saved by this op."""
+    import openpyxl
+    from openpyxl.utils import get_column_letter, range_boundaries
+
+    if not sheet_name:
+        raise ValueError("read_cells needs sheet")
+    refs: list[str] = []
+    for spec in cells:
+        spec = str(spec)
+        if ":" in spec:
+            min_col, min_row, max_col, max_row = range_boundaries(spec)
+            for row in range(min_row, max_row + 1):
+                for col in range(min_col, max_col + 1):
+                    refs.append(f"{get_column_letter(col)}{row}")
+        else:
+            refs.append(spec)
+        if len(refs) > _READ_CELLS_CAP:
+            break
+    refs = refs[:_READ_CELLS_CAP]
+    if not refs:
+        raise ValueError("read_cells needs cells")
+    wb = openpyxl.load_workbook(file_path, data_only=True)
+    if sheet_name not in wb.sheetnames:
+        raise ValueError(f"read_cells: no sheet {sheet_name!r} in {file_path.name}")
+    ws = wb[sheet_name]
+    values = {ref: ws[ref].value for ref in refs}
+    logger.info(
+        "office_execute read_cells file=%s sheet=%s refs=%d",
+        file_path.name,
+        sheet_name,
+        len(values),
+    )
+    return {"file": file_path.name, "sheet": sheet_name, "values": values}
+
+
+def apply_ops(
+    workspace: Path, ops: list[dict[str, Any]], default_file: str
+) -> list[dict[str, Any]]:
     """Apply the deterministic op list inside the workspace. Unknown op or
-    missing required key raises — the caller turns any failure into 0.0."""
+    missing required key raises — the caller turns any failure into 0.0.
+    Returns the read_cells records in op order (empty list when the ops
+    never inspect) — the round-5 episode-record hook for repair prompts
+    and Stage B observation loops."""
     import openpyxl
 
+    reads: list[dict[str, Any]] = []
     for op in ops:
         kind = str(op.get("op", ""))
         if kind not in _ALLOWED_OPS:
@@ -325,6 +376,11 @@ def apply_ops(workspace: Path, ops: list[dict[str, Any]], default_file: str) -> 
             continue
         file_name = str(op.get("file", "") or default_file)
         target = _contained_path(workspace, file_name)
+        if kind == "read_cells":
+            reads.append(
+                _read_cells(target, str(op.get("sheet", "")), op.get("cells") or [])
+            )
+            continue
         if kind in ("write_paragraphs", "add_slide", "set_slide_title"):
             if not target.is_file():
                 raise FileNotFoundError(f"office file not found: {file_name}")
@@ -389,6 +445,7 @@ def apply_ops(workspace: Path, ops: list[dict[str, Any]], default_file: str) -> 
             wb.create_sheet(title=name)
         wb.save(_contained_path(workspace, file_name))
         logger.info("office_execute op %s file=%s", kind, file_name)
+    return reads
 
 
 def office_execute_reward_detail(
@@ -441,7 +498,9 @@ def office_execute_reward_detail(
         with tempfile.TemporaryDirectory(prefix="ft-office-execute-") as tmp:
             workspace = Path(tmp)
             task.materialize(workspace)
-            apply_ops(workspace, ops, task.result_file)
+            reads = apply_ops(workspace, ops, task.result_file)
+            if reads:
+                logger.info("office_execute task=%s read records=%s", task_id, reads)
             score, note = task.grade(workspace)
     except Exception as exc:
         logger.warning("office_execute task=%s failed (%s) — reward 0.0", task_id, exc)
