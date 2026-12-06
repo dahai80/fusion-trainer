@@ -54,6 +54,68 @@ _ACTION_SCHEMA = (
     '"body": ["<line>", ...]}, ...]}'
 )
 
+# watch-40 round-5 candidate (arXiv 2611.26069 SheetAlign stage isolation):
+# 2-field emission — declare WHERE before WHAT. Opt-in per arm via
+# build_office_samples(stage_split=True); the reward verifies the declared
+# target against the ops (fail-visible detail feeds #154 repair rounds).
+_STAGE_SPLIT_SCHEMA = (
+    "First declare the target you will operate on, then the ops:\n"
+    '{"target": {"file": "<file you will edit>", "sheet": "<sheet if xlsx>"}, "ops": [ ... ]}\n'
+    "The target must name the file (and sheet) your ops actually touch. "
+    "If you need a value from another sheet, name THAT sheet as the target "
+    "you inspected and reference it in your ops."
+)
+
+_TARGET_MISMATCH = (
+    "stage_split: declared target {file!r} does not match ops file {ops_file!r}"
+)
+
+
+def extract_target(completion: str) -> dict[str, Any] | None:
+    """Pull the declared target block out of the last JSON object (watch-40
+    2-field emission). Returns None when absent — same tolerance contract
+    as extract_ops."""
+    text = completion.strip()
+    candidates: list[str] = []
+    fence = re.findall(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
+    candidates.extend(fence)
+    candidates.extend(_json_object_spans(text))
+    for cand in reversed(candidates):
+        cand = cand.strip()
+        if not cand.startswith("{"):
+            continue
+        try:
+            data = json.loads(cand)
+        except ValueError:
+            continue
+        if isinstance(data, dict) and isinstance(data.get("target"), dict):
+            return data["target"]
+    return None
+
+
+def _op_file(op: dict[str, Any]) -> str:
+    return str(op.get("file", "") or op.get("path", ""))
+
+
+def _verify_target(target: dict[str, Any], ops: list[dict[str, Any]]) -> str:
+    """Deterministic target-vs-ops consistency check (Rule 5). Empty string
+    on match; the failure string is the reward detail (and the #154 turn-2
+    prompt material). Only checks what is declared: file must match the
+    first file-touching op; sheet must match when both declare one."""
+    ops_files = {_op_file(op) for op in ops} - {""}
+    declared_file = str(target.get("file", "") or "")
+    if ops_files and declared_file and declared_file not in ops_files:
+        return _TARGET_MISMATCH.format(
+            file=declared_file, ops_file=sorted(ops_files)[0]
+        )
+    declared_sheet = str(target.get("sheet", "") or "")
+    if declared_sheet:
+        ops_sheets = {str(op.get("sheet", "")) for op in ops if op.get("sheet")}
+        if ops_sheets and declared_sheet not in ops_sheets:
+            return f"stage_split: declared sheet {declared_sheet!r} not touched by ops {sorted(ops_sheets)}"
+    return ""
+
+
 _ALLOWED_OPS = (
     "new_workbook",
     "write_cells",
@@ -358,6 +420,23 @@ def office_execute_reward_detail(
     if not ops:
         logger.warning("office_execute task=%s: no ops — reward 0.0", task_id)
         return 0.0, "no parsable ops in completion"
+    if bool(args.get("stage_split")) or bool(sample.get("stage_split")):
+        # watch-40 2-field emission (SheetAlign stage isolation): the arm
+        # must declare its target before the ops; the declaration is
+        # verified deterministically against the ops. Mismatch = 0.0 with
+        # the blame string as detail (#154 turn-2 material).
+        target = extract_target(completion)
+        if target is None:
+            logger.warning(
+                "office_execute task=%s: stage_split target missing — reward 0.0",
+                task_id,
+            )
+            return 0.0, "stage_split: no target block in completion"
+        mismatch = _verify_target(target, ops)
+        if mismatch:
+            logger.warning("office_execute task=%s: %s — reward 0.0", task_id, mismatch)
+            return 0.0, mismatch
+        logger.info("office_execute task=%s stage_split target verified", task_id)
     try:
         with tempfile.TemporaryDirectory(prefix="ft-office-execute-") as tmp:
             workspace = Path(tmp)
@@ -385,6 +464,7 @@ def build_office_samples(
     task_ids: list[str] | None = None,
     app: str | None = None,
     partial_credit: bool = False,
+    stage_split: bool = False,
 ) -> list[dict[str, Any]]:
     """Build GRPO prompt samples for office tasks (issue #133 pilot).
 
@@ -395,6 +475,9 @@ def build_office_samples(
     partial_credit (watch-39 action 1, bench PR#136): opt the arm into
     rubric-lite rewards via the reward args — default off keeps the
     binary round-3 arm byte-identical.
+    stage_split (watch-40 round-5 candidate, arXiv 2611.26069): 2-field
+    emission — the prompt requires a declared target before ops and the
+    reward verifies target-vs-ops consistency. Default off.
     """
     from fusion_bench.office_bench.tasks import OFFICE_TASKS
 
@@ -418,12 +501,20 @@ def build_office_samples(
                 for p in sorted(workspace.rglob("*"))
                 if p.is_file()
             )
+            schema = _ACTION_SCHEMA + (
+                "\n\n" + _STAGE_SPLIT_SCHEMA if stage_split else ""
+            )
             prompt = (
                 f"{task.instruction}\n\n"
                 f"Workspace files:\n{listing or '(empty workspace)'}\n\n"
-                f"{_ACTION_SCHEMA}\n\n"
-                'Output rules: reply with ONE single JSON object {"ops": [...]}. '
-                "Do not copy the schema lines, no bullets, no placeholders like "
+                f"{schema}\n\n"
+                "Output rules: reply with ONE single JSON object "
+                + (
+                    '{"target": {...}, "ops": [...]}. '
+                    if stage_split
+                    else '{"ops": [...]}. '
+                )
+                + "Do not copy the schema lines, no bullets, no placeholders like "
                 "<xlsx>, no explanation, no thinking blocks. Real file/sheet/cell "
                 "values only. Start your reply with { and end with }."
             )
@@ -436,6 +527,7 @@ def build_office_samples(
                         "args": {
                             "task_id": task.task_id,
                             **({"partial_credit": True} if partial_credit else {}),
+                            **({"stage_split": True} if stage_split else {}),
                         },
                     },
                 }

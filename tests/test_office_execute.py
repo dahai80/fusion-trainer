@@ -342,3 +342,131 @@ def test_build_office_samples_partial_credit_flag():
         task_ids=["docx-add-section"], partial_credit=True
     )
     assert pc_samples[0]["reward"]["args"]["partial_credit"] is True
+
+
+def _target_ops_json(target, ops):
+    return "```json\n" + json.dumps({"target": target, "ops": ops}) + "\n```"
+
+
+def test_extract_target_block():
+    from fusion_trainer.rlsl.office_execute import extract_target
+
+    completion = _target_ops_json(
+        {"file": "data.xlsx", "sheet": "Data"},
+        [
+            {
+                "op": "rename_sheet",
+                "file": "data.xlsx",
+                "sheet": "Data",
+                "new_name": "Revenue",
+            }
+        ],
+    )
+    assert extract_target(completion) == {"file": "data.xlsx", "sheet": "Data"}
+    # Legacy single-field emission still parses (target optional).
+    assert (
+        extract_target(
+            _ops_json(
+                [
+                    {
+                        "op": "write_cells",
+                        "file": "a.xlsx",
+                        "sheet": "S",
+                        "cells": {"A1": 1},
+                    }
+                ]
+            )
+        )
+        is None
+    )
+
+
+def test_stage_split_target_match_passes():
+    completion = _target_ops_json(
+        {"file": "data.xlsx", "sheet": "Data"},
+        [
+            {
+                "op": "rename_sheet",
+                "file": "data.xlsx",
+                "sheet": "Data",
+                "new_name": "Revenue",
+            }
+        ],
+    )
+    reward = office_execute_reward(
+        {"task_id": "xlsx-rename-sheet"},
+        completion,
+        {"task_id": "xlsx-rename-sheet", "stage_split": True},
+    )
+    assert reward == 1.0
+
+
+def test_stage_split_target_mismatch_zero_with_detail():
+    from fusion_trainer.rlsl.office_execute import office_execute_reward_detail
+
+    completion = _target_ops_json(
+        {"file": "summary.docx", "sheet": "Wrong"},
+        [
+            {
+                "op": "rename_sheet",
+                "file": "data.xlsx",
+                "sheet": "Data",
+                "new_name": "Revenue",
+            }
+        ],
+    )
+    reward, detail = office_execute_reward_detail(
+        {"task_id": "xlsx-rename-sheet"},
+        completion,
+        {"task_id": "xlsx-rename-sheet", "stage_split": True},
+    )
+    assert reward == 0.0
+    assert "declared target 'summary.docx'" in detail
+    assert "data.xlsx" in detail
+
+
+def test_stage_split_missing_target_block_zero():
+    reward = office_execute_reward(
+        {"task_id": "xlsx-rename-sheet"},
+        _ops_json(
+            [
+                {
+                    "op": "rename_sheet",
+                    "file": "data.xlsx",
+                    "sheet": "Data",
+                    "new_name": "Revenue",
+                }
+            ]
+        ),
+        {"task_id": "xlsx-rename-sheet", "stage_split": True},
+    )
+    assert reward == 0.0
+
+
+def test_stage_split_off_keeps_legacy_behavior():
+    # Without the flag a bare-ops completion grades as before (1.0).
+    reward = office_execute_reward(
+        {"task_id": "xlsx-rename-sheet"},
+        _ops_json(
+            [
+                {
+                    "op": "rename_sheet",
+                    "file": "data.xlsx",
+                    "sheet": "Data",
+                    "new_name": "Revenue",
+                }
+            ]
+        ),
+        {"task_id": "xlsx-rename-sheet"},
+    )
+    assert reward == 1.0
+
+
+def test_build_office_samples_stage_split():
+    default_samples = build_office_samples(task_ids=["docx-add-section"])
+    assert "stage_split" not in default_samples[0]["reward"]["args"]
+    assert '"ops": [...]' in default_samples[0]["prompt"]
+    ss_samples = build_office_samples(task_ids=["docx-add-section"], stage_split=True)
+    assert ss_samples[0]["reward"]["args"]["stage_split"] is True
+    assert '"target": {...}, "ops": [...]' in ss_samples[0]["prompt"]
+    assert "declare the target" in ss_samples[0]["prompt"]
