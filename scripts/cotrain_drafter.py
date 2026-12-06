@@ -107,7 +107,6 @@ def train(argv=None):
                 out[key] = v
         return out
 
-    trainable = flat_params(mk.parameters())
     opt = Adam(learning_rate=args.lr)
     t0 = time.perf_counter()
     step = 0
@@ -134,6 +133,9 @@ def train(argv=None):
 
     os.makedirs(args.out, exist_ok=True)
     out_path = os.path.join(args.out, "markov_head.safetensors")
+    # Snapshot AFTER training: opt.update rebinds fresh arrays into the
+    # module tree, so a pre-training snapshot would save stale weights.
+    trainable = flat_params(mk.parameters())
     mx.save_safetensors(out_path, dict(trainable))
     logger.info("saved markov head to %s (steps=%d)", out_path, step)
     return 0
