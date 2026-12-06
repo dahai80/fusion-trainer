@@ -66,6 +66,19 @@ _ALLOWED_OPS = (
 )
 
 
+def _contained_path(workspace: Path, name: str) -> Path:
+    # Path-traversal guard (Sleeper Cell review, 2603.03371): an ops JSON
+    # with "../x.xlsx" must never escape the reward workspace. Resolve and
+    # reject anything outside it before any file is touched.
+    joined = workspace / name
+    resolved = joined.resolve()
+    root = workspace.resolve()
+    if not resolved.is_relative_to(root):
+        logger.warning("office_execute rejected path escape: %r", name)
+        raise ValueError(f"path escapes workspace: {name!r}")
+    return joined
+
+
 def _json_object_spans(text: str) -> list[str]:
     """Extract complete top-level {...} spans via a brace-depth scan.
 
@@ -218,7 +231,7 @@ def apply_ops(workspace: Path, ops: list[dict[str, Any]], default_file: str) -> 
         if kind not in _ALLOWED_OPS:
             raise ValueError(f"unknown op: {kind!r}")
         if kind == "new_workbook":
-            path = workspace / str(op.get("path", "") or default_file)
+            path = _contained_path(workspace, str(op.get("path", "") or default_file))
             if path.exists():
                 raise ValueError(f"new_workbook target exists: {path.name}")
             wb = openpyxl.Workbook()
@@ -234,21 +247,21 @@ def apply_ops(workspace: Path, ops: list[dict[str, Any]], default_file: str) -> 
             )
             continue
         if kind == "new_document":
-            path = workspace / str(op.get("path", "") or default_file)
+            path = _contained_path(workspace, str(op.get("path", "") or default_file))
             if path.exists():
                 raise ValueError(f"new_document target exists: {path.name}")
             _new_docx(path, _paragraphs(op))
             logger.info("office_execute op new_document path=%s", path.name)
             continue
         if kind == "new_presentation":
-            path = workspace / str(op.get("path", "") or default_file)
+            path = _contained_path(workspace, str(op.get("path", "") or default_file))
             if path.exists():
                 raise ValueError(f"new_presentation target exists: {path.name}")
             _new_pptx(path, op.get("slides") or [])
             logger.info("office_execute op new_presentation path=%s", path.name)
             continue
         file_name = str(op.get("file", "") or default_file)
-        target = workspace / file_name
+        target = _contained_path(workspace, file_name)
         if kind in ("write_paragraphs", "add_slide", "set_slide_title"):
             if not target.is_file():
                 raise FileNotFoundError(f"office file not found: {file_name}")
@@ -311,7 +324,7 @@ def apply_ops(workspace: Path, ops: list[dict[str, Any]], default_file: str) -> 
             if not name:
                 raise ValueError("add_sheet needs name")
             wb.create_sheet(title=name)
-        wb.save(workspace / file_name)
+        wb.save(_contained_path(workspace, file_name))
         logger.info("office_execute op %s file=%s", kind, file_name)
 
 

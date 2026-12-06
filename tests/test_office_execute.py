@@ -289,3 +289,23 @@ def test_reward_detail_no_ops_includes_reason():
     )
     assert reward == 0.0
     assert detail
+
+
+def test_apply_ops_rejects_path_traversal(tmp_path):
+    ops = [{"op": "new_workbook", "path": "../escaped.xlsx", "sheets": ["S"]}]
+    with pytest.raises(ValueError, match="path escapes workspace"):
+        apply_ops(tmp_path, ops, "out.xlsx")
+    assert not (tmp_path.parent / "escaped.xlsx").exists()
+
+
+def test_apply_ops_rejects_file_traversal(tmp_path):
+    ops = [
+        {
+            "op": "write_cells",
+            "file": "../../evil.xlsx",
+            "sheet": "S",
+            "cells": {"A1": 1},
+        }
+    ]
+    with pytest.raises(ValueError, match="path escapes workspace"):
+        apply_ops(tmp_path, ops, "out.xlsx")
