@@ -309,3 +309,36 @@ def test_apply_ops_rejects_file_traversal(tmp_path):
     ]
     with pytest.raises(ValueError, match="path escapes workspace"):
         apply_ops(tmp_path, ops, "out.xlsx")
+
+
+def test_partial_credit_reward_fraction():
+    # watch-39 action 1 (bench PR#136): the reward-args flag opts the arm
+    # into rubric-lite grading. docx-add-section has two checks
+    # (required_sections "Recommendations" + "Pilot succeeded."); landing
+    # one of the two scores 0.5 instead of a flat 0. Default (no flag)
+    # stays 0.0.
+    completion = _ops_json(
+        [
+            {
+                "op": "write_paragraphs",
+                "file": "report.docx",
+                "paragraphs": ["Recommendations", "We will extend in January."],
+            }
+        ]
+    )
+    args = {"task_id": "docx-add-section"}
+    assert (
+        office_execute_reward({"task_id": "docx-add-section"}, completion, args) == 0.0
+    )
+    args_pc = {"task_id": "docx-add-section", "partial_credit": True}
+    reward = office_execute_reward({"task_id": "docx-add-section"}, completion, args_pc)
+    assert reward == 0.5
+
+
+def test_build_office_samples_partial_credit_flag():
+    default_samples = build_office_samples(task_ids=["docx-add-section"])
+    assert "partial_credit" not in default_samples[0]["reward"]["args"]
+    pc_samples = build_office_samples(
+        task_ids=["docx-add-section"], partial_credit=True
+    )
+    assert pc_samples[0]["reward"]["args"]["partial_credit"] is True

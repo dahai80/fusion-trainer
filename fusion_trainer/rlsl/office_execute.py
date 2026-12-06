@@ -28,6 +28,7 @@ listing + the action schema, so the model knows the contract before rollout.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import re
@@ -344,6 +345,15 @@ def office_execute_reward_detail(
     except ValueError as exc:
         logger.warning("office_execute: %s — reward 0.0", exc)
         return 0.0, str(exc)
+    if bool(args.get("partial_credit")) or bool(sample.get("partial_credit")):
+        # bench PR#136 opt-in rubric-lite (watch-39, arXiv 2606.10956):
+        # fraction of satisfied validator checks instead of flat 0 — a
+        # GRPO gradient when only some criteria fail. Off by default; the
+        # reward args carry the flag so binary arms stay byte-identical.
+        task = dataclasses.replace(
+            task, validator_args={**task.validator_args, "partial_credit": True}
+        )
+        logger.info("office_execute task=%s partial_credit reward enabled", task_id)
     ops = extract_ops(completion)
     if not ops:
         logger.warning("office_execute task=%s: no ops — reward 0.0", task_id)
@@ -374,6 +384,7 @@ def office_execute_reward(sample: dict, completion: str, args: dict) -> float:
 def build_office_samples(
     task_ids: list[str] | None = None,
     app: str | None = None,
+    partial_credit: bool = False,
 ) -> list[dict[str, Any]]:
     """Build GRPO prompt samples for office tasks (issue #133 pilot).
 
@@ -381,6 +392,9 @@ def build_office_samples(
     "task_id", "reward": {"plugin": "office_execute", "args": {"task_id"}}}.
     The workspace listing is rendered deterministically from seed_files
     (materialized to a throwaway dir so the listing matches reality).
+    partial_credit (watch-39 action 1, bench PR#136): opt the arm into
+    rubric-lite rewards via the reward args — default off keeps the
+    binary round-3 arm byte-identical.
     """
     from fusion_bench.office_bench.tasks import OFFICE_TASKS
 
@@ -419,7 +433,10 @@ def build_office_samples(
                     "task_id": task.task_id,
                     "reward": {
                         "plugin": "office_execute",
-                        "args": {"task_id": task.task_id},
+                        "args": {
+                            "task_id": task.task_id,
+                            **({"partial_credit": True} if partial_credit else {}),
+                        },
                     },
                 }
             )
