@@ -506,8 +506,36 @@ def office_execute_reward_detail(
         logger.warning("office_execute task=%s failed (%s) — reward 0.0", task_id, exc)
         return 0.0, f"{type(exc).__name__}: {exc}"
     score = float(score)
+    if (
+        reads
+        and score < 1.0
+        and (bool(args.get("read_feedback")) or bool(sample.get("read_feedback")))
+    ):
+        # watch-40 Stage A payoff (round-5 design note): surface what the
+        # ops actually read into the reward detail — the trainer#154
+        # repair round builds turn-2 prompts from detail verbatim, so the
+        # model sees the inspected ground truth next to its wrong write
+        # ("you read A1=4500 and wrote 500"). Deterministic, capped.
+        # Opt-in via reward args; default arms keep byte-identical detail.
+        note = _append_read_feedback(str(note or ""), reads)
     logger.info("office_execute task=%s reward=%.1f note=%s", task_id, score, note)
     return score, str(note or "")
+
+
+_READ_FEEDBACK_CAP = 240
+
+
+def _append_read_feedback(note: str, reads: list[dict[str, Any]]) -> str:
+    """Compact deterministic read summary: file!sheet: A1=<v>, B2=<v>."""
+    parts: list[str] = []
+    for rec in reads:
+        values = rec.get("values") or {}
+        rendered = ", ".join(f"{ref}={values[ref]!r}" for ref in sorted(values))
+        parts.append(f"{rec.get('file', '?')}!{rec.get('sheet', '?')}: {rendered}")
+    summary = " | reads " + " ; ".join(parts)
+    if len(summary) > _READ_FEEDBACK_CAP:
+        summary = summary[:_READ_FEEDBACK_CAP] + "..."
+    return f"{note}{summary}" if note else summary.lstrip(" |")
 
 
 def office_execute_reward(sample: dict, completion: str, args: dict) -> float:

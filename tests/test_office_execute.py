@@ -13,6 +13,7 @@ from fusion_trainer.rlsl.office_execute import (
     build_office_samples,
     extract_ops,
     office_execute_reward,
+    office_execute_reward_detail,
 )
 from fusion_trainer.rlsl.reward_plugins import get_reward_fn
 
@@ -576,3 +577,67 @@ def test_apply_ops_returns_empty_without_reads(tmp_path):
         {"op": "write_cells", "file": "data.xlsx", "sheet": "Data", "cells": {"A1": 1}}
     ]
     assert apply_ops(tmp_path, ops, "data.xlsx") == []
+
+
+def test_read_feedback_appends_inspected_truth_on_failure(tmp_path):
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    wb.active.title = "Data"
+    wb.save(tmp_path / "data.xlsx")
+    completion = _ops_json(
+        [
+            {"op": "read_cells", "file": "data.xlsx", "sheet": "Data", "cells": ["A1"]},
+            {
+                "op": "write_cells",
+                "file": "data.xlsx",
+                "sheet": "Data",
+                "cells": {"B1": 500},
+            },
+        ]
+    )
+    args = {"task_id": "xlsx-rename-sheet", "read_feedback": True}
+    # xlsx-rename-sheet grades on a renamed sheet — this completion fails
+    # and the detail must carry the read ground truth.
+    reward, detail = office_execute_reward_detail(
+        {"task_id": "xlsx-rename-sheet"}, completion, args
+    )
+    assert reward == 0.0
+    assert "reads data.xlsx!Data: A1=" in detail
+
+
+def test_read_feedback_off_keeps_detail_identical(tmp_path):
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    wb.active.title = "Data"
+    wb.save(tmp_path / "data.xlsx")
+    completion = _ops_json(
+        [
+            {"op": "read_cells", "file": "data.xlsx", "sheet": "Data", "cells": ["A1"]},
+            {
+                "op": "write_cells",
+                "file": "data.xlsx",
+                "sheet": "Data",
+                "cells": {"B1": 500},
+            },
+        ]
+    )
+    _, detail = office_execute_reward_detail(
+        {"task_id": "xlsx-rename-sheet"}, completion, {"task_id": "xlsx-rename-sheet"}
+    )
+    assert "reads" not in detail
+
+
+def test_append_read_feedback_cap_and_format():
+    from fusion_trainer.rlsl.office_execute import _append_read_feedback
+
+    reads = [{"file": "w.xlsx", "sheet": "S", "values": {"A1": 1, "B2": "x"}}]
+    out = _append_read_feedback("grade fail", reads)
+    assert out.startswith("grade fail | reads w.xlsx!S: A1=1, B2='x'")
+    long_reads = [
+        {"file": "w.xlsx", "sheet": "S", "values": {f"A{i}": i for i in range(40)}}
+    ]
+    out2 = _append_read_feedback("", long_reads)
+    assert out2.endswith("...")
+    assert len(out2) <= 244
