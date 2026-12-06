@@ -39,6 +39,13 @@ def parse_args(argv=None):
     p.add_argument("--lr-head", type=float, default=1e-4)
     p.add_argument("--max-streams", type=int, default=0)
     p.add_argument("--log-every", type=int, default=20)
+    p.add_argument(
+        "--bonus-only",
+        action="store_true",
+        help="train only the bonus slot (the position the chain got "
+        "wrong); accepted-prefix slots reinforce existing behavior and "
+        "perturb calibration on out-of-distribution buckets",
+    )
     return p.parse_args(argv)
 
 
@@ -113,7 +120,7 @@ def train(argv=None):
     losses = []
     for epoch in range(args.epochs):
         for idx, stream in enumerate(streams):
-            stats = replay_stream_grads(gen, stream, opt)
+            stats = replay_stream_grads(gen, stream, opt, bonus_only=args.bonus_only)
             if stats is None:
                 continue
             losses.append(stats["loss"])
