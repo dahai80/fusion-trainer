@@ -132,7 +132,7 @@ def load_head_weights(mk, path):
     missing = [k for k in flat if k not in loaded]
     if missing:
         raise SystemExit(f"head file missing keys: {missing[:5]}")
-    mk.load_weights([loaded[k] for k in flat])
+    mk.load_weights([(k, loaded[k]) for k in flat])
     logger.info("loaded cotrained head from %s (%d tensors)", path, len(flat))
 
 
@@ -161,6 +161,15 @@ def run_bucket(gen, tokenizer, prompts, max_new_tokens, min_cycles):
     }
 
 
+def _reset_compile_cache(gen):
+    # mx.compile bakes the markov head weight arrays into the graph as
+    # constants and Inkling2OmlxGenerator caches one compiled fn per
+    # depth (gen._step_fns). After any weight swap the cached fns would
+    # keep proposing with the OLD weights, so drop the cache and let
+    # each arm recompile against the arrays it should measure.
+    gen._step_fns = {}
+
+
 def train(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     args = parse_args(argv)
@@ -175,6 +184,7 @@ def train(argv=None):
 
     for arm, weights in (("baseline", baseline), ("cotrained", cotrained)):
         restore_head(mk, weights)
+        _reset_compile_cache(gen)
         t0 = time.perf_counter()
         for bucket, prompts in PROMPT_SETS.items():
             stats = run_bucket(
