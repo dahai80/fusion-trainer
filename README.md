@@ -8,22 +8,52 @@ title: { zh: "fusion-trainer 说明", en: "fusion-trainer readme" }
 audience: engineer
 status: draft
 version: 1.0.0rc23
-updated: 2026-11-07
+updated: 2026-12-07
 owner: "@dahai"
 source_of_truth:
   - README.md
 ---
 
-# Fusion-Trainer
+<div align="center">
+
+# fusion-trainer
+
+**Apple Silicon fine-tuning & alignment orchestrator for MLX — LoRA, DoRA, QLoRA (MXFP8), DPO, ORPO & GRPO with memory-lease co-tenancy alongside live inference.**
+
+*Part of the [Fusion](https://github.com/dahai80) local-first AI stack · Built for Apple Silicon UMA*
+
+<p>
+  <a href="https://github.com/dahai80/fusion-trainer">
+    <img src="https://img.shields.io/badge/Methods-LoRA_%7C_DPO_%7C_GRPO-f97316?style=flat-square" alt="Methods">
+  </a>
+  <a href="https://github.com/dahai80/fusion-trainer">
+    <img src="https://img.shields.io/badge/Co--Tenancy-Memory_Lease_%2B_Soft--Pause-2ea44f?style=flat-square" alt="Memory Lease">
+  </a>
+  <a href="https://github.com/dahai80/fusion-trainer">
+    <img src="https://img.shields.io/badge/Precision-MXFP8_%2F_4--bit-0071e3?style=flat-square&logo=apple&logoColor=white" alt="MXFP8">
+  </a>
+  <a href="https://bench.dpdns.org">
+    <img src="https://img.shields.io/badge/Benchmarks-bench.dpdns.org-111827?style=flat-square" alt="Benchmarks">
+  </a>
+</p>
+
+<p>
+  <a href="https://github.com/dahai80/fusion-mlx">fusion-mlx</a> ·
+  <a href="https://github.com/dahai80/fusion-gateway">fusion-gateway</a> ·
+  <a href="https://github.com/dahai80/fusion-harness">fusion-harness</a> ·
+  <b>fusion-trainer</b> ·
+  <a href="https://github.com/dahai80/fusion-bench">fusion-bench</a> ·
+  <a href="https://github.com/dahai80/fusion-code">fusion-code</a>
+</p>
+
+</div>
 
 **[English](README.md)** | **[中文](README_CN.md)**
 
 ![version](https://img.shields.io/badge/version-1.0.0rc2-blue)
 ![status](https://img.shields.io/badge/API-stable%20(SemVer)-green)
 
-**Lightweight supervised + reinforcement learning trainer on Apple MLX, purpose-built for Mac M5 unified memory.**
-
-Fusion-Trainer is a specialized training workbench that sits on top of [fusion-mlx](https://github.com/fusion-mlx/fusion-mlx) (the inference and model management layer). It provides a complete local training pipeline — dataset management, SFT fine-tuning, RLSL/DPO/ORPO alignment, and experiment tracking — without any cloud dependency.
+Fusion-Trainer is a specialized training workbench that sits on top of [fusion-mlx](https://github.com/dahai80/fusion-mlx) (the inference and model management layer). It provides a complete local training pipeline — dataset management, SFT fine-tuning, RLSL/DPO/ORPO alignment, and experiment tracking — without any cloud dependency.
 
 ---
 
@@ -490,4 +520,16 @@ This project is licensed under the [Apache License 2.0](LICENSE).
 
 ## Acknowledgments
 
-Built on top of [fusion-mlx](https://github.com/fusion-mlx/fusion-mlx) and [Apple MLX](https://github.com/ml-explore/mlx).
+Built on top of [fusion-mlx](https://github.com/dahai80/fusion-mlx) and [Apple MLX](https://github.com/ml-explore/mlx).
+---
+
+### 🔗 The Fusion Flagship Stack
+
+| Layer | Repository | Role |
+| :--- | :--- | :--- |
+| **Inference Core** | [fusion-mlx](https://github.com/dahai80/fusion-mlx) | Apple Silicon UMA-native MLX inference & 9-modality server (`:11434`) |
+| **Routing & Auth** | [fusion-gateway](https://github.com/dahai80/fusion-gateway) | Go API gateway with KV-prefix affinity & mDNS hybrid routing (`:11432`) |
+| **Agent Runtime** | [fusion-harness](https://github.com/dahai80/fusion-harness) | Zero-dependency Python stdlib agent kernel with taint provenance |
+| **Fine-Tuning** | [fusion-trainer](https://github.com/dahai80/fusion-trainer) | Local LoRA / DPO / GRPO orchestrator with UMA memory-lease isolation |
+| **Benchmarks** | [fusion-bench](https://github.com/dahai80/fusion-bench) | Reproducible M1–M5 performance & PPL suite ([bench.dpdns.org](https://bench.dpdns.org)) |
+| **Coding Agent** | [fusion-code](https://github.com/dahai80/fusion-code) | Local-first macOS/LAN coding agent CLI with harness security parity |
