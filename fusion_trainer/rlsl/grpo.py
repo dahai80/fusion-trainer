@@ -377,6 +377,16 @@ class GRPOTrainer:
                 "temperature": float(self.rlsl_cfg.temperature),
                 "seed": int(self.config.seed),
             }
+            # fusion-mlx #1877: GRPO memory cap. Sent only when explicitly
+            # configured — older engines 400 on unknown keys, and 0 means
+            # "engine default" so the legacy byte-identical payload is kept.
+            # Enforcement is upstream (grpo_service reads it but the
+            # in-process path does not apply it yet, #1877 comment
+            # 7468424986); sending it now means the cap flows the moment
+            # upstream wires it.
+            _mem_cap = float(getattr(self.config.sft, "memory_limit_gb", 0.0) or 0.0)
+            if _mem_cap > 0:
+                cfg["memory_limit_gb"] = _mem_cap
             # fusion-mlx #1768/#1772 (v0.10.81): CISPO objective option.
             # Keys sent only when selected — older engines 400 on unknown keys.
             cfg.update(grpo_objective_keys(self.rlsl_cfg))

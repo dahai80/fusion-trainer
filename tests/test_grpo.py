@@ -695,6 +695,81 @@ class TestGRPOTrueBackend:
 
         monkeypatch.setattr("fusion_trainer.rlsl.grpo.MLXFineTuneClient", FakeClient)
 
+    @staticmethod
+    def _cap_capture_client(monkeypatch, captured):
+        """Stub client that records the config sent to create_grpo_job."""
+
+        class CapClient:
+            def __init__(self, *a, **kw):
+                pass
+
+            def create_grpo_job(self, model_id, prompts, config, adapter_name=""):
+                captured["config"] = config
+                return {
+                    "job_id": "grpo-job-cap",
+                    "model_id": model_id,
+                    "prompts": prompts,
+                    "adapter_name": adapter_name,
+                }
+
+            def wait_for_grpo_job(
+                self,
+                job_id,
+                on_progress=None,
+                poll_interval=2.0,
+                timeout=86400.0,
+                is_canceled=None,
+            ):
+                return {
+                    "job_id": job_id,
+                    "status": "completed",
+                    "adapter_path": "/fake/grpo_adapter",
+                    "adapter_name": "grpo_run",
+                    "events": [{"type": "done", "adapter_path": "/fake/grpo_adapter"}],
+                }
+
+        monkeypatch.setattr("fusion_trainer.rlsl.grpo.MLXFineTuneClient", CapClient)
+
+    def test_true_grpo_sends_memory_cap_when_set(self, monkeypatch, tmp_path):
+        captured: dict = {}
+        self._cap_capture_client(monkeypatch, captured)
+        cfg = TrainerConfig(
+            dataset=DatasetConfig(path="/tmp/grpo.jsonl"),
+            sft=SFTConfig(model="qwen-7b", memory_limit_gb=60.0),
+            rlsl=RLSLConfig(
+                method="grpo",
+                grpo_backend="grpo",
+                run_name="mem_cap",
+                sandbox_mode="math",
+                group_size=2,
+                grpo_iterations=1,
+                response_length=64,
+            ),
+            cache_path=str(tmp_path),
+        )
+        GRPOTrainer(cfg).train([{"prompt": "2+3=?", "answer": "5"}])
+        assert captured["config"]["memory_limit_gb"] == 60.0
+
+    def test_true_grpo_omits_memory_cap_when_zero(self, monkeypatch, tmp_path):
+        captured: dict = {}
+        self._cap_capture_client(monkeypatch, captured)
+        cfg = TrainerConfig(
+            dataset=DatasetConfig(path="/tmp/grpo.jsonl"),
+            sft=SFTConfig(model="qwen-7b"),
+            rlsl=RLSLConfig(
+                method="grpo",
+                grpo_backend="grpo",
+                run_name="no_cap",
+                sandbox_mode="math",
+                group_size=2,
+                grpo_iterations=1,
+                response_length=64,
+            ),
+            cache_path=str(tmp_path),
+        )
+        GRPOTrainer(cfg).train([{"prompt": "2+3=?", "answer": "5"}])
+        assert "memory_limit_gb" not in captured["config"]
+
     def test_true_grpo_completed(self, monkeypatch, tmp_path):
         self._patch_grpo_client(monkeypatch)
         cfg = TrainerConfig(
