@@ -10,9 +10,11 @@
 # rollout_ingest.py — the same records `rollouts-to-sft` / GRPO already
 # consume — closing the flywheel loop: session end -> trace -> dataset.
 #
-# Cowork runs emit trace records without paired conversation messages
-# (v1 emit is metadata-only); those are counted as metadata-only and
-# skipped for SFT/GRPO, still visible in the stats.
+# Cowork runs (emit v2) carry a minimal messages side (user task -> run
+# result summary) directly in the trace record — those convert without
+# trajectory pairing. Trace records without messages still try trajectory
+# pairing (agent-studio style); if that fails they are counted as
+# metadata-only and skipped for SFT/GRPO, still visible in the stats.
 
 import json
 import logging
@@ -114,6 +116,29 @@ def trajectory_to_rollout(traj_path: Path, source: str) -> dict[str, Any] | None
     }
 
 
+def trace_to_rollout(trace: dict[str, Any], source: str) -> dict[str, Any] | None:
+    # v2 hosts (cowork emit v2) carry the messages side directly in the trace
+    # record — no trajectory pairing needed. Status mapping matches
+    # trajectory_to_rollout.
+    messages = trace.get("messages")
+    if not isinstance(messages, list) or not messages:
+        return None
+    status = str(trace.get("status") or "")
+    return {
+        "schema_version": ROLLOUT_SCHEMA_VERSION,
+        "rollout_id": str(trace.get("trace_id") or trace.get("run_id") or ""),
+        "model": DEFAULT_MODEL,
+        "messages": messages,
+        "source": source,
+        "outcome": {"signal": "task_success" if status in CLEAN_STATUSES else "error"},
+        "metadata": {
+            "workflow_name": trace.get("workflow_name", ""),
+            "terminal_class": trace.get("terminal_class", ""),
+            "flywheel_status": status,
+        },
+    }
+
+
 def build_flywheel_rollout_sink(
     out_path: Path,
     roots: list[Path] | None = None,
@@ -131,6 +156,11 @@ def build_flywheel_rollout_sink(
             source = f"flywheel:{root.name}"
             for trace in load_flywheel_traces(root):
                 total += 1
+                rec = trace_to_rollout(trace, source)
+                if rec is not None:
+                    fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                    written += 1
+                    continue
                 trace_id = str(trace.get("trace_id") or trace.get("run_id") or "")
                 traj = find_trajectory(trace_id, traj_dirs)
                 if traj is None:

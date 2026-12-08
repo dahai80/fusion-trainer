@@ -111,3 +111,61 @@ def test_build_sink_end_to_end_and_empty_error(tmp_path):
         build_flywheel_rollout_sink(
             tmp_path / "empty.jsonl", [root], [tmp_path / "none"]
         )
+
+
+def test_trace_to_rollout_from_messages(tmp_path):
+    from fusion_trainer.dataset.flywheel_ingest import trace_to_rollout
+
+    trace = {
+        "trace_id": "c1",
+        "workflow_name": "demo",
+        "status": "success",
+        "terminal_class": "delivered_ok",
+        "messages": [
+            {"role": "user", "content": "organize downloads"},
+            {"role": "assistant", "content": "2/2 nodes succeeded"},
+        ],
+    }
+    rec = trace_to_rollout(trace, "flywheel:cowork")
+    assert rec["schema_version"] == 1
+    assert rec["rollout_id"] == "c1"
+    assert rec["outcome"]["signal"] == "task_success"
+    assert rec["messages"][0]["content"] == "organize downloads"
+
+
+def test_trace_to_rollout_error_signal(tmp_path):
+    from fusion_trainer.dataset.flywheel_ingest import trace_to_rollout
+
+    trace = {
+        "trace_id": "c2",
+        "status": "failed",
+        "messages": [
+            {"role": "user", "content": "x"},
+            {"role": "assistant", "content": "y"},
+        ],
+    }
+    assert trace_to_rollout(trace, "flywheel:cowork")["outcome"]["signal"] == "error"
+    assert trace_to_rollout({"trace_id": "c3", "status": "success"}, "s") is None
+
+
+def test_build_sink_prefers_trace_messages_over_pairing(tmp_path):
+    root = tmp_path / "fw" / "cowork"
+    traj_dir = tmp_path / "traj"
+    d = root / "traces"
+    d.mkdir(parents=True, exist_ok=True)
+    rec = {
+        "trace_id": "c9",
+        "workflow_name": "demo",
+        "status": "success",
+        "messages": [
+            {"role": "user", "content": "task"},
+            {"role": "assistant", "content": "done"},
+        ],
+    }
+    (d / "20261209.jsonl").write_text(json.dumps(rec) + "\n", encoding="utf-8")
+    out = tmp_path / "sink.jsonl"
+    stats = build_flywheel_rollout_sink(out, [root], [traj_dir])
+    assert stats["rollouts"] == 1
+    got = json.loads(out.read_text(encoding="utf-8").splitlines()[0])
+    assert got["source"] == "flywheel:cowork"
+    assert got["messages"][1]["content"] == "done"
