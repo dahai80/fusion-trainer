@@ -45,6 +45,7 @@ import httpx
 from fusion_core.config import resolve_api_key
 
 from .config import validate_service_url
+from .lease import acquire_job_lease
 
 logger = logging.getLogger(__name__)
 
@@ -519,30 +520,45 @@ class MLXFineTuneClient:
         deadline = time.monotonic() + timeout
         last_seen = 0
         cursor = _JobEventCursor()
-        while time.monotonic() < deadline:
-            # A1: a poll failure after retries must not kill the whole run —
-            # the job may still be healthy upstream. Keep polling until the
-            # real timeout; only a genuinely terminal job status (or deadline)
-            # ends the wait.
-            try:
-                job = self.get_job(job_id)
-            except MLXFineTuneError as exc:
-                self._raise_if_job_lost(job_id, exc)
-                logger.warning("wait_for_job poll failed, continuing: %s", exc)
+        # Memory-lease co-tenancy (flywheel step 1): env-gated. The guard
+        # heartbeats once per poll and PREEMPT cancels the upstream job via
+        # the callback before raising. Best-effort: acquire failure = run
+        # continues without a lease (the engine stays the memory authority).
+        lease = acquire_job_lease(job_id, self._base)
+        try:
+            while time.monotonic() < deadline:
+                # A1: a poll failure after retries must not kill the whole run —
+                # the job may still be healthy upstream. Keep polling until the
+                # real timeout; only a genuinely terminal job status (or deadline)
+                # ends the wait.
+                try:
+                    job = self.get_job(job_id)
+                except MLXFineTuneError as exc:
+                    self._raise_if_job_lost(job_id, exc)
+                    logger.warning("wait_for_job poll failed, continuing: %s", exc)
+                    time.sleep(poll_interval)
+                    continue
+                new_events = cursor.collect(job)
+                if new_events and on_progress is not None:
+                    on_progress(job, new_events)
+                status = job.get("status", "")
+                if status in ("completed", "failed", "cancelled"):
+                    return job
+                # P1-3 (round-3 audit): honor a cancel flag between polls so
+                # stop_run / Ctrl-C interrupts the wait promptly.
+                if is_canceled is not None and is_canceled():
+                    logger.info("wait_for_job %s interrupted by cancel", job_id)
+                    raise MLXFineTuneError(f"job {job_id} cancelled by user")
+                if lease is not None:
+                    step = int(job.get("step") or last_seen or 0)
+                    lease.poll_gate(
+                        step,
+                        on_preempt=lambda: self.cancel_job(job_id),
+                    )
                 time.sleep(poll_interval)
-                continue
-            new_events = cursor.collect(job)
-            if new_events and on_progress is not None:
-                on_progress(job, new_events)
-            status = job.get("status", "")
-            if status in ("completed", "failed", "cancelled"):
-                return job
-            # P1-3 (round-3 audit): honor a cancel flag between polls so
-            # stop_run / Ctrl-C interrupts the wait promptly.
-            if is_canceled is not None and is_canceled():
-                logger.info("wait_for_job %s interrupted by cancel", job_id)
-                raise MLXFineTuneError(f"job {job_id} cancelled by user")
-            time.sleep(poll_interval)
+        finally:
+            if lease is not None:
+                lease.release()
         raise MLXFineTuneError(f"job {job_id} timed out after {timeout}s")
 
     # ------------------------------------------------------------------
@@ -611,24 +627,35 @@ class MLXFineTuneClient:
         deadline = time.monotonic() + timeout
         last_seen = 0
         cursor = _JobEventCursor()
-        while time.monotonic() < deadline:
-            try:
-                job = self.get_vlm_job(job_id)
-            except MLXFineTuneError as exc:
-                self._raise_if_job_lost(job_id, exc, api="_vlm")
-                logger.warning("wait_for_vlm_job poll failed, continuing: %s", exc)
+        lease = acquire_job_lease(job_id, self._base)
+        try:
+            while time.monotonic() < deadline:
+                try:
+                    job = self.get_vlm_job(job_id)
+                except MLXFineTuneError as exc:
+                    self._raise_if_job_lost(job_id, exc, api="_vlm")
+                    logger.warning("wait_for_vlm_job poll failed, continuing: %s", exc)
+                    time.sleep(poll_interval)
+                    continue
+                new_events = cursor.collect(job)
+                if new_events and on_progress is not None:
+                    on_progress(job, new_events)
+                status = job.get("status", "")
+                if status in ("completed", "failed", "cancelled"):
+                    return job
+                if is_canceled is not None and is_canceled():
+                    logger.info("wait_for_vlm_job %s interrupted by cancel", job_id)
+                    raise MLXFineTuneError(f"vlm job {job_id} cancelled by user")
+                if lease is not None:
+                    step = int(job.get("step") or last_seen or 0)
+                    lease.poll_gate(
+                        step,
+                        on_preempt=lambda: self.cancel_vlm_job(job_id),
+                    )
                 time.sleep(poll_interval)
-                continue
-            new_events = cursor.collect(job)
-            if new_events and on_progress is not None:
-                on_progress(job, new_events)
-            status = job.get("status", "")
-            if status in ("completed", "failed", "cancelled"):
-                return job
-            if is_canceled is not None and is_canceled():
-                logger.info("wait_for_vlm_job %s interrupted by cancel", job_id)
-                raise MLXFineTuneError(f"vlm job {job_id} cancelled by user")
-            time.sleep(poll_interval)
+        finally:
+            if lease is not None:
+                lease.release()
         raise MLXFineTuneError(f"vlm job {job_id} timed out after {timeout}s")
 
     # ------------------------------------------------------------------

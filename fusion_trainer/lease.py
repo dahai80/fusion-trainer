@@ -53,6 +53,11 @@ class LeaseDeniedError(LeaseError):
     pass
 
 
+# Engine ordered PREEMPT — caller must checkpoint/cancel and release promptly.
+class LeasePreemptedError(LeaseError):
+    pass
+
+
 # Backwards-friendly alias used in docs/plan prose.
 LeaseDenied = LeaseDeniedError
 
@@ -237,6 +242,33 @@ class MemoryLeaseGuard:
             on_preempt()
             raise SystemExit(0)
 
+    def poll_gate(self, step: int, on_preempt: Callable[[], Any]) -> None:
+        # Poll-loop variant of step_gate for HTTP-delegated jobs: the trainer
+        # owns no micro-step loop, so SOFT_PAUSE cannot pause the upstream job
+        # from here (the engine enforces it on the inference queue); this gate
+        # heartbeats once per poll, honors THROTTLE, and raises
+        # LeasePreemptedError on PREEMPT after running the on_preempt callback
+        # (caller cancels the engine job there).
+        now = time.monotonic()
+        if now - self._last_hb >= HEARTBEAT_MIN_INTERVAL_SEC:
+            self._sync_heartbeat(step)
+        if (
+            self._directive.action == DIRECTIVE_THROTTLE
+            and self._directive.throttle_ms > 0
+        ):
+            logger.debug(
+                "lease: THROTTLE %sms at poll %s", self._directive.throttle_ms, step
+            )
+            time.sleep(self._directive.throttle_ms / 1000.0)
+        elif self._directive.action == DIRECTIVE_PREEMPT:
+            logger.warning(
+                "lease: PREEMPT at poll %s — invoking preempt callback", step
+            )
+            on_preempt()
+            raise LeasePreemptedError(
+                f"job preempted by memory lease (lease_id={self.lease_id})"
+            )
+
     def _sync_heartbeat(self, step: int) -> None:
         if not self.lease_id:
             raise LeaseError("heartbeat outside lease context — __enter__ first")
@@ -285,3 +317,48 @@ class MemoryLeaseGuard:
 
     def __exit__(self, exc_type, exc, tb) -> None:
         self.release()
+
+
+# Requested lease size defaults (GB) when no explicit estimate is available;
+# env FUSION_TRAINER_LEASE_GB / FUSION_TRAINER_LEASE_MIN_GB override.
+DEFAULT_REQUESTED_GB = 16.0
+DEFAULT_MIN_GB = 8.0
+
+
+def lease_enabled() -> bool:
+    return os.environ.get("FUSION_TRAINER_MEMORY_LEASE", "").strip().lower() in (
+        "1",
+        "on",
+        "true",
+        "yes",
+    )
+
+
+def acquire_job_lease(job_id: str, mlx_url: str, requested_gb: float = 0.0) -> Any:
+    # Env-gated factory for HTTP-delegated jobs. Returns an entered
+    # MemoryLeaseGuard, or None when disabled or when the engine denies /
+    # cannot be reached — lease co-tenancy is best-effort from the trainer
+    # side; the engine remains the memory authority and admission gate.
+    # Caller MUST call release() in a finally when a guard is returned.
+    if not lease_enabled():
+        return None
+    if requested_gb <= 0:
+        requested_gb = float(
+            os.environ.get("FUSION_TRAINER_LEASE_GB", "") or DEFAULT_REQUESTED_GB
+        )
+    min_gb = float(os.environ.get("FUSION_TRAINER_LEASE_MIN_GB", "") or DEFAULT_MIN_GB)
+    guard = MemoryLeaseGuard(
+        mlx_url=mlx_url,
+        job_id=job_id,
+        requested_gb=requested_gb,
+        min_gb=min_gb,
+    )
+    try:
+        return guard.__enter__()
+    except LeaseError as exc:
+        logger.warning(
+            "lease: acquire failed for job %s (%s) — continuing without lease",
+            job_id,
+            exc,
+        )
+        return None
