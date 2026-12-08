@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc56
+version: 1.0.0rc57
 updated: 2026-12-08
 owner: "@dahai"
 source_of_truth:
@@ -20,6 +20,11 @@ source_of_truth:
 - #133 office pilot closed honestly: office_execute execution reward shipped (PR #143), RFT round eval'd, contract gate REJECTED (overall 0.7812 < 0.80; must-not-flip regression on the surface-perturbation twin probe; token-cost +21.6%), wilson gate discard + claims row CL-035.
 
 # Changelog
+
+## 1.0.0rc57 (2026-12-08)
+
+- fix: bounded consecutive poll-failure abort in all six `wait_for_*` loops (#171) — an engine that stays unreachable now raises `MLXFineTuneError` after 150 consecutive failed polls (~5 min at the 2s interval) instead of zombie-polling to the 24h deadline; env override `FUSION_TRAINER_POLL_MAX_CONSECUTIVE_FAILURES`. 404 job-lost semantics unchanged. Observed live during the #150 round-3 remote run when the training engine was killed mid-GRPO on a contended host.
+- upstream: fusion-mlx #1922/#1923 — GRPO train-step Metal `ImpactingInteractivity` bounded retry (engine-side; live-deployed on the round-3 remote engine).
 
 ## 1.0.0rc56 (2026-12-08)
 
