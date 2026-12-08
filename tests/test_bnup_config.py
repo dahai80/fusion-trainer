@@ -15,10 +15,14 @@ from fusion_trainer.cli import app
 from fusion_trainer.rlsl.presets import RLSL_PRESETS
 from fusion_trainer.sft.presets import SFT_PRESETS
 
+# CWD-independent: these YAML fixture paths resolve against the repo root
+# (the test file's parent dir), not the pytest invocation directory.
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
 
 class TestBnupSftConfig:
     def test_yaml_loads(self):
-        config_path = Path("configs/bnup_sft_32b.yaml")
+        config_path = REPO_ROOT / "configs/bnup_sft_32b.yaml"
         with config_path.open("r", encoding="utf-8") as f:
             data = yaml.safe_load(f)
         sft = data["sft"]
@@ -33,7 +37,7 @@ class TestBnupSftConfig:
         assert sft["lr_scheduler"] == "cosine"
 
     def test_yaml_dataset_section(self):
-        config_path = Path("configs/bnup_sft_32b.yaml")
+        config_path = REPO_ROOT / "configs/bnup_sft_32b.yaml"
         with config_path.open("r", encoding="utf-8") as f:
             data = yaml.safe_load(f)
         assert data["dataset"]["max_seq_length"] == 4096
@@ -41,7 +45,7 @@ class TestBnupSftConfig:
 
 class TestBnupDpoConfig:
     def test_yaml_loads(self):
-        config_path = Path("configs/bnup_dpo_32b.yaml")
+        config_path = REPO_ROOT / "configs/bnup_dpo_32b.yaml"
         with config_path.open("r", encoding="utf-8") as f:
             data = yaml.safe_load(f)
         rlsl = data["rlsl"]
@@ -190,7 +194,7 @@ class TestBnupTrainCli:
                     "--sft-data",
                     str(tmp_path / "data.jsonl"),
                     "--sft-config",
-                    "configs/bnup_sft_32b.yaml",
+                    str(REPO_ROOT / "configs/bnup_sft_32b.yaml"),
                 ],
             )
             assert result.exit_code == 0, result.output
