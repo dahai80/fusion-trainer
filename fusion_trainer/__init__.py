@@ -12,7 +12,7 @@ and RLHF-style alignment without cloud dependencies.
 
 from ._version import __version__
 from .config import DatasetConfig, RLSLConfig, SFTConfig, TrainerConfig
-from .lease import LeaseDenied, LeaseError, LeaseDirective, MemoryLeaseGuard
+from .lease import LeaseDenied, LeaseDirective, LeaseError, MemoryLeaseGuard
 from .run_manager import RunManager
 
 __all__ = [
