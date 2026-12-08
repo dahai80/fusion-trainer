@@ -2774,3 +2774,50 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+@flywheel_app.command(name="ingest")
+def flywheel_ingest(
+    out: str = typer.Option(
+        ...,
+        "--out",
+        help="Output rollout sink JSONL (feeds rollouts-to-sft / GRPO paths)",
+    ),
+    flywheel_dir: str = typer.Option(
+        "",
+        "--flywheel-dir",
+        help="Extra flywheel root dir to scan (default roots: agent-studio + cowork)",
+    ),
+    trajectory_dir: str = typer.Option(
+        "",
+        "--trajectory-dir",
+        help="Extra trajectory dir for trace pairing (default: agent-studio trajectories)",
+    ),
+):
+    """Convert flywheel trace stream into a rollout sink (flywheel step-2)."""
+    from pathlib import Path
+
+    from fusion_trainer.dataset.flywheel_ingest import (
+        DEFAULT_FLYWHEEL_ROOTS,
+        DEFAULT_TRAJECTORY_DIRS,
+        FlywheelIngestError,
+        build_flywheel_rollout_sink,
+    )
+
+    roots = [Path(r).expanduser() for r in DEFAULT_FLYWHEEL_ROOTS]
+    if flywheel_dir:
+        roots.append(Path(flywheel_dir).expanduser())
+    traj_dirs = [Path(d).expanduser() for d in DEFAULT_TRAJECTORY_DIRS]
+    if trajectory_dir:
+        traj_dirs.append(Path(trajectory_dir).expanduser())
+    try:
+        stats = build_flywheel_rollout_sink(Path(out).expanduser(), roots, traj_dirs)
+    except FlywheelIngestError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1)
+    typer.echo(
+        f"Rollout sink: {stats['rollouts']} records -> {stats['sink_path']} "
+        f"(traces={stats['traces']} unpaired={stats['unpaired']} "
+        f"metadata_only={stats['metadata_only']})"
+    )
+    typer.echo("Next: rollouts-to-sft / rollouts-to-grpo on the sink file")
