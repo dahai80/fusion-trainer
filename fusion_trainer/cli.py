@@ -1701,7 +1701,7 @@ def distill(
     prompts: str = typer.Option(
         ...,
         "--prompts",
-        help="Prompt jsonl for on-policy sampling ({\"prompt\": ...} rows or plain text lines)",
+        help='Prompt jsonl for on-policy sampling ({"prompt": ...} rows or plain text lines)',
     ),
     student: str = typer.Option(
         ...,
@@ -2763,19 +2763,6 @@ def skills_show(
     typer.echo(block)
 
 
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
-
-
-def main():
-    app()
-
-
-if __name__ == "__main__":
-    main()
-
-
 @flywheel_app.command(name="ingest")
 def flywheel_ingest(
     out: str = typer.Option(
@@ -2821,3 +2808,16 @@ def flywheel_ingest(
         f"metadata_only={stats['metadata_only']})"
     )
     typer.echo("Next: rollouts-to-sft / rollouts-to-grpo on the sink file")
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+
+def main():
+    app()
+
+
+if __name__ == "__main__":
+    main()
