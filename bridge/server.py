@@ -106,6 +106,50 @@ _PAIR_COLUMNS = ("instruction", "input", "output")
 logger = logging.getLogger(__name__)
 
 
+DRAIN_TIMEOUT_S = float(os.environ.get("FUSION_TRAINER_DRAIN_TIMEOUT_S", "") or 60.0)
+_ACTIVE_STATUSES = ("running", "cancelling", "pending")
+
+
+def _install_sigterm_drain() -> None:
+    # fusion-cli #168 contract item 3: on SIGTERM (fusion up --with-trainer
+    # ordered shutdown), cancel every active run (which dispatches the
+    # upstream fusion-mlx cancel so the memory lease releases via the wait
+    # loops' finally), then exit within the bounded drain timeout so the
+    # CLI's reverse-order shutdown never hangs. Default 60s — the numbered
+    # engine checkpoints (#1564) make a cancelled run resumable, so the
+    # drain only needs to cover the cancel dispatch, not a full checkpoint.
+    import signal
+
+    def _drain(signum: int, frame: Any) -> None:
+        logger.info("SIGTERM received — draining active runs (limit %.0fs)", DRAIN_TIMEOUT_S)
+        try:
+            manager = _rm()
+            active = [
+                r for r in manager.list_runs(limit=200)
+                if str(r.get("status")) in _ACTIVE_STATUSES
+            ]
+            for r in active:
+                run_id = str(r.get("run_id") or "")
+                logger.info("drain: cancelling run %s (status=%s)", run_id, r.get("status"))
+                manager.stop_run(run_id)
+            deadline = time.monotonic() + DRAIN_TIMEOUT_S
+            while time.monotonic() < deadline:
+                still = [
+                    r for r in manager.list_runs(limit=200)
+                    if str(r.get("run_id")) in {a.get("run_id") for a in active}
+                    and str(r.get("status")) in _ACTIVE_STATUSES
+                ]
+                if not still:
+                    break
+                time.sleep(0.5)
+            logger.info("drain complete — exiting")
+        except Exception:
+            logger.exception("drain error — exiting anyway")
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, _drain)
+
+
 @asynccontextmanager
 async def _lifespan(_: Any):
     # Issue #72: register the console as a fusion-gateway shell module and
@@ -121,6 +165,7 @@ async def _lifespan(_: Any):
             "shell registration disabled — set FUSION_SHELL_GATEWAY_URL + "
             "FUSION_ADMIN_KEY to list the console in the shell sidebar"
         )
+    _install_sigterm_drain()
     try:
         yield
     finally:

@@ -378,6 +378,11 @@ def sft(
         sft=sft_cfg,
         publish_adapter=publish,
     )
+    # fusion-cli #168 contract: config max_lease_gb seeds the memory lease
+    # when the operator env override is unset.
+    from fusion_trainer.lease import apply_config_lease
+
+    apply_config_lease(cfg.max_lease_gb)
 
     trainer = SFTTrainer(cfg)
     result = trainer.train()
@@ -1701,7 +1706,7 @@ def distill(
     prompts: str = typer.Option(
         ...,
         "--prompts",
-        help="Prompt jsonl for on-policy sampling ({\"prompt\": ...} rows or plain text lines)",
+        help='Prompt jsonl for on-policy sampling ({"prompt": ...} rows or plain text lines)',
     ),
     student: str = typer.Option(
         ...,
@@ -2763,19 +2768,6 @@ def skills_show(
     typer.echo(block)
 
 
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
-
-
-def main():
-    app()
-
-
-if __name__ == "__main__":
-    main()
-
-
 @flywheel_app.command(name="ingest")
 def flywheel_ingest(
     out: str = typer.Option(
@@ -2821,3 +2813,16 @@ def flywheel_ingest(
         f"metadata_only={stats['metadata_only']})"
     )
     typer.echo("Next: rollouts-to-sft / rollouts-to-grpo on the sink file")
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+
+def main():
+    app()
+
+
+if __name__ == "__main__":
+    main()

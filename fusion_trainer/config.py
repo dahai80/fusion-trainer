@@ -505,6 +505,14 @@ class TrainerConfig:
     closed), so FUSION_MLX_PORT=11432 routes fine-tune through the gateway;
     the default stays direct for one hop less and the trainer's own key."""
 
+    # Memory lease (fusion-cli #168 contract): per-training max memory lease
+    # (GB) requested from fusion-mlx when co-tenant inference shares the box.
+    # 0 = no config knob (env FUSION_TRAINER_LEASE_GB / FUSION_TRAINER_MEMORY_LEASE
+    # keep authority). When >0 and the env override is unset, the value is
+    # applied via lease.apply_config_lease — the engine stays the memory
+    # authority: a denied/queued lease fails open and training continues.
+    max_lease_gb: float = 0.0
+
     # Model-hub publish (issue #49). After a successful LoRA run, the produced
     # adapter is registered to fusion-model-hub via POST /api/v1/models
     # (model_type=lora). Off by default — opt-in via publish_adapter=True.
