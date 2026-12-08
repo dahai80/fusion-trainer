@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc57
+version: 1.0.0rc58
 updated: 2026-12-08
 owner: "@dahai"
 source_of_truth:
@@ -20,6 +20,10 @@ source_of_truth:
 - #133 office pilot closed honestly: office_execute execution reward shipped (PR #143), RFT round eval'd, contract gate REJECTED (overall 0.7812 < 0.80; must-not-flip regression on the surface-perturbation twin probe; token-cost +21.6%), wilson gate discard + claims row CL-035.
 
 # Changelog
+
+## 1.0.0rc58 (2026-12-08)
+
+- feat: RFC-012 stages 3a/3b (#170, PR #172) — ROI verdict as promotion veto (INCONCLUSIVE blocks even on statistical pass; PROMOTE thresholds re-checked fail-closed) + qualified episode ingest (`dataset/episode_ingest.py`: re-verify-not-trust, trim-replay-or-keep-original, prefix-recomputed DPO pairing, family-disjoint train/holdout, per-domain batch export gates with replay-identical manifests). 31 new tests, suite 1081.
 
 ## 1.0.0rc57 (2026-12-08)
 
