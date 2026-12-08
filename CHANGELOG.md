@@ -7,8 +7,8 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc55
-updated: 2026-12-02
+version: 1.0.0rc56
+updated: 2026-12-08
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -20,6 +20,16 @@ source_of_truth:
 - #133 office pilot closed honestly: office_execute execution reward shipped (PR #143), RFT round eval'd, contract gate REJECTED (overall 0.7812 < 0.80; must-not-flip regression on the surface-perturbation twin probe; token-cost +21.6%), wilson gate discard + claims row CL-035.
 
 # Changelog
+
+## 1.0.0rc56 (2026-12-08)
+
+- Flywheel trace ingest (PR #167): `fusion_trainer/dataset/flywheel_ingest.py` consumes the agent-host trace stream (`~/.fusion/flywheel/*/traces/*.jsonl`), pairs clean traces with kernel trajectory files, and emits rollout-sink records compatible with `rollouts-to-sft` / GRPO — closing the session-end → trace → dataset loop. Metadata-only traces counted and skipped, zero-trainable-records fails visibly. `ft datasets` CLI surface added.
+- Memory lease co-tenancy (PRs #164 + #166): `MemoryLeaseGuard` client for the engine lease protocol (`/admin/api/memory/lease/*`), env-gated (`FUSION_TRAINER_MEMORY_LEASE`, default off; `FUSION_TRAINER_LEASE_GB` / `FUSION_TRAINER_LEASE_MIN_GB`), fail-open on deny, MLX enforcement lazy-optional. `poll_gate()` heartbeats once per poll in every `wait_for_job`/`wait_for_vlm_job` loop; PREEMPT cancels the upstream job before raising `LeasePreemptedError`. Answers the fusion-cli `fusion up --with-trainer` contract (#168).
+- Rollout capture + reward trajectory (PR #151, trainer#150): per-completion rewards/lengths captured to `<output_dir>/reward_rollouts.jsonl` by the reward server; true-GRPO result payload carries `reward_trajectory` / `final_mean_reward` (engine-side `grpo_step` events expose via fusion-mlx#1834, v0.10.84).
+- Round-5 Stage-A reward work: `read_cells` inspect op + opt-in read_cells results in reward detail; stage-split 2-field emission; opt-in partial-credit reward arm (`build_office_samples(partial_credit=True)`, fusion-bench#136).
+- Repair-episode prep (#154): error-detail capture + turn-2 repair prompt builder; M-S1 step-2 drafter co-train replay script (#156).
+- Hardening: office_execute ops paths contained to the reward workspace (#157); parse-failure vs empty-ops distinguished in `extract_ops`; `parsed_ok` recorded in rollout capture; gate `load_weights` (name, weight) pairs fix (#161); `memory_limit_gb` sent on GRPO jobs when configured.
+- Test fix: BNUP config fixtures resolve against the repo root instead of the pytest CWD (#169) — suite is invocation-directory independent now (999 passed on a clean macOS 3.12 runner).
 
 ## 1.0.0rc54 (2026-11-30)
 
