@@ -77,6 +77,55 @@ class MLXFineTuneError(RuntimeError):
         self.status_code = status_code
 
 
+POLL_MAX_CONSECUTIVE_FAILURES_DEFAULT = 150  # ~5 min at the 2s default interval
+
+
+def _poll_failure_limit() -> int:
+    raw = os.environ.get("FUSION_TRAINER_POLL_MAX_CONSECUTIVE_FAILURES", "").strip()
+    if raw:
+        try:
+            value = int(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            logger.warning(
+                "FUSION_TRAINER_POLL_MAX_CONSECUTIVE_FAILURES %r not a positive "
+                "int — using default %d",
+                raw,
+                POLL_MAX_CONSECUTIVE_FAILURES_DEFAULT,
+            )
+    return POLL_MAX_CONSECUTIVE_FAILURES_DEFAULT
+
+
+class _PollFailureGuard:
+    # A1 companion: transient poll failures keep retrying, but an engine that
+    # stays unreachable must fail the wait instead of zombie-polling to the
+    # 24h deadline (observed live: engine jetsam-killed mid-GRPO, trainer
+    # logged 502s forever). One guard per wait loop; resets on any success.
+    def __init__(self, label: str):
+        self.label = label
+        self.count = 0
+
+    def note_success(self) -> None:
+        self.count = 0
+
+    def note_failure(self, exc: Exception) -> None:
+        self.count += 1
+        limit = _poll_failure_limit()
+        if self.count >= limit:
+            raise MLXFineTuneError(
+                f"{self.label}: {self.count} consecutive poll failures "
+                f"(limit {limit}) — engine unreachable, aborting wait: {exc}"
+            )
+        logger.warning(
+            "%s poll failed, continuing (%d/%d): %s",
+            self.label,
+            self.count,
+            limit,
+            exc,
+        )
+
+
 class _JobEventCursor:
     # fusion-mlx job dicts carry no `events` array (progress streams via SSE;
     # to_dict exposes only the latest `progress` snapshot). Collect new
@@ -520,6 +569,7 @@ class MLXFineTuneClient:
         deadline = time.monotonic() + timeout
         last_seen = 0
         cursor = _JobEventCursor()
+        guard = _PollFailureGuard("wait_for_job")
         # Memory-lease co-tenancy (flywheel step 1): env-gated. The guard
         # heartbeats once per poll and PREEMPT cancels the upstream job via
         # the callback before raising. Best-effort: acquire failure = run
@@ -535,9 +585,10 @@ class MLXFineTuneClient:
                     job = self.get_job(job_id)
                 except MLXFineTuneError as exc:
                     self._raise_if_job_lost(job_id, exc)
-                    logger.warning("wait_for_job poll failed, continuing: %s", exc)
+                    guard.note_failure(exc)
                     time.sleep(poll_interval)
                     continue
+                guard.note_success()
                 new_events = cursor.collect(job)
                 if new_events and on_progress is not None:
                     on_progress(job, new_events)
@@ -627,6 +678,7 @@ class MLXFineTuneClient:
         deadline = time.monotonic() + timeout
         last_seen = 0
         cursor = _JobEventCursor()
+        guard = _PollFailureGuard("wait_for_vlm_job")
         lease = acquire_job_lease(job_id, self._base)
         try:
             while time.monotonic() < deadline:
@@ -634,9 +686,10 @@ class MLXFineTuneClient:
                     job = self.get_vlm_job(job_id)
                 except MLXFineTuneError as exc:
                     self._raise_if_job_lost(job_id, exc, api="_vlm")
-                    logger.warning("wait_for_vlm_job poll failed, continuing: %s", exc)
+                    guard.note_failure(exc)
                     time.sleep(poll_interval)
                     continue
+                guard.note_success()
                 new_events = cursor.collect(job)
                 if new_events and on_progress is not None:
                     on_progress(job, new_events)
@@ -723,15 +776,17 @@ class MLXFineTuneClient:
         deadline = time.monotonic() + timeout
         last_seen = 0
         cursor = _JobEventCursor()
+        guard = _PollFailureGuard("wait_for_grpo_job")
         while time.monotonic() < deadline:
             # A1: keep polling past transient poll failures (see wait_for_job).
             try:
                 job = self.get_grpo_job(job_id)
             except MLXFineTuneError as exc:
                 self._raise_if_job_lost(job_id, exc, api="_grpo")
-                logger.warning("wait_for_grpo_job poll failed, continuing: %s", exc)
+                guard.note_failure(exc)
                 time.sleep(poll_interval)
                 continue
+            guard.note_success()
             new_events = cursor.collect(job)
             if new_events and on_progress is not None:
                 on_progress(job, new_events)
@@ -826,15 +881,17 @@ class MLXFineTuneClient:
         deadline = time.monotonic() + timeout
         last_seen = 0
         cursor = _JobEventCursor()
+        guard = _PollFailureGuard("wait_for_dpo_job")
         while time.monotonic() < deadline:
-            # A1: keep polling past transient poll failures (see wait_for_job)。
+            # A1: keep polling past transient poll failures (see wait_for_job).
             try:
                 job = self.get_dpo_job(job_id)
             except MLXFineTuneError as exc:
                 self._raise_if_job_lost(job_id, exc, api="_dpo")
-                logger.warning("wait_for_dpo_job poll failed, continuing: %s", exc)
+                guard.note_failure(exc)
                 time.sleep(poll_interval)
                 continue
+            guard.note_success()
             new_events = cursor.collect(job)
             if new_events and on_progress is not None:
                 on_progress(job, new_events)
@@ -912,15 +969,17 @@ class MLXFineTuneClient:
         deadline = time.monotonic() + timeout
         last_seen = 0
         cursor = _JobEventCursor()
+        guard = _PollFailureGuard("wait_for_reward_job")
         while time.monotonic() < deadline:
-            # A1: keep polling past transient poll failures (see wait_for_job)。
+            # A1: keep polling past transient poll failures (see wait_for_job).
             try:
                 job = self.get_reward_job(job_id)
             except MLXFineTuneError as exc:
                 self._raise_if_job_lost(job_id, exc, api="_reward")
-                logger.warning("wait_for_reward_job poll failed, continuing: %s", exc)
+                guard.note_failure(exc)
                 time.sleep(poll_interval)
                 continue
+            guard.note_success()
             new_events = cursor.collect(job)
             if new_events and on_progress is not None:
                 on_progress(job, new_events)
@@ -1038,15 +1097,17 @@ class MLXFineTuneClient:
         # stays quiet on this path — kept for contract symmetry with the
         # other wait_for_* loops.
         deadline = time.monotonic() + timeout
+        guard = _PollFailureGuard("wait_for_voice_job")
         while time.monotonic() < deadline:
             # A1: keep polling past transient poll failures (see wait_for_job).
             try:
                 job = self.get_voice_job(job_id)
             except MLXFineTuneError as exc:
                 self._raise_if_job_lost(job_id, exc, api="_voice")
-                logger.warning("wait_for_voice_job poll failed, continuing: %s", exc)
+                guard.note_failure(exc)
                 time.sleep(poll_interval)
                 continue
+            guard.note_success()
             status = job.get("status", "")
             if status in ("completed", "failed", "cancelled"):
                 return job
