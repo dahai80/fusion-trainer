@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc58
+version: 1.0.0rc59
 updated: 2026-12-08
 owner: "@dahai"
 source_of_truth:
@@ -20,6 +20,10 @@ source_of_truth:
 - #133 office pilot closed honestly: office_execute execution reward shipped (PR #143), RFT round eval'd, contract gate REJECTED (overall 0.7812 < 0.80; must-not-flip regression on the surface-perturbation twin probe; token-cost +21.6%), wilson gate discard + claims row CL-035.
 
 # Changelog
+
+## 1.0.0rc59 (2026-12-08)
+
+- feat: fusion-cli co-tenancy contract trainer side (#168, PR #174) — `TrainerConfig.max_lease_gb` knob (default 0 = env `FUSION_TRAINER_LEASE_GB` keeps authority; fail-open on deny) + bridge SIGTERM drain (cancels active runs, bounded wait default 60s, env `FUSION_TRAINER_DRAIN_TIMEOUT_S`) so `fusion up --with-trainer` reverse-order shutdown never hangs. AC-power gate CLI-owned by design — no trainer code. 8 new tests, suite 1089.
 
 ## 1.0.0rc58 (2026-12-08)
 
