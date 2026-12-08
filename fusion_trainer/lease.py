@@ -334,6 +334,24 @@ def lease_enabled() -> bool:
     )
 
 
+def apply_config_lease(max_lease_gb: float) -> None:
+    # fusion-cli #168 contract: the CLI config's max_lease_gb seeds the lease
+    # size when the operator env override is unset (env stays the explicit
+    # operator knob and wins). 0 = no config knob. Called once at trainer/CLI
+    # startup, before any job acquires a lease.
+    gb = float(max_lease_gb or 0.0)
+    if gb <= 0:
+        return
+    if os.environ.get("FUSION_TRAINER_LEASE_GB", "").strip():
+        logger.info(
+            "lease: FUSION_TRAINER_LEASE_GB env set — config max_lease_gb=%.1f ignored",
+            gb,
+        )
+        return
+    os.environ["FUSION_TRAINER_LEASE_GB"] = str(gb)
+    logger.info("lease: config max_lease_gb=%.1f applied (env unset)", gb)
+
+
 def acquire_job_lease(job_id: str, mlx_url: str, requested_gb: float = 0.0) -> Any:
     # Env-gated factory for HTTP-delegated jobs. Returns an entered
     # MemoryLeaseGuard, or None when disabled or when the engine denies /

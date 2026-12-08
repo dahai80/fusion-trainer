@@ -378,6 +378,11 @@ def sft(
         sft=sft_cfg,
         publish_adapter=publish,
     )
+    # fusion-cli #168 contract: config max_lease_gb seeds the memory lease
+    # when the operator env override is unset.
+    from fusion_trainer.lease import apply_config_lease
+
+    apply_config_lease(cfg.max_lease_gb)
 
     trainer = SFTTrainer(cfg)
     result = trainer.train()
