@@ -7,8 +7,8 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc59
-updated: 2026-12-08
+version: 1.0.0rc60
+updated: 2026-12-09
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -20,6 +20,10 @@ source_of_truth:
 - #133 office pilot closed honestly: office_execute execution reward shipped (PR #143), RFT round eval'd, contract gate REJECTED (overall 0.7812 < 0.80; must-not-flip regression on the surface-perturbation twin probe; token-cost +21.6%), wilson gate discard + claims row CL-035.
 
 # Changelog
+
+## 1.0.0rc60 (2026-12-09)
+
+- feat: cowork emit-v2 trace ingest (PR #175, pairs with fusion-cowork#754) — `trace_to_rollout()` converts trace records carrying `messages` directly to rollout sink records (no trajectory pairing); records without messages keep the trajectory-pairing path with metadata-only fallback; identical outcome-signal mapping. 3 new tests, suite 1092.
 
 ## 1.0.0rc59 (2026-12-08)
 
