@@ -39,6 +39,60 @@ CLAIMS_ROW_RE = re.compile(r"^\|\s*CL-(\d+)\s*\|")
 # promote (fail-closed), regardless of the point estimate.
 MIN_N = 30
 
+# RFC-012 stage 3a (issue #170): the eval ROI verdict is an additional
+# veto on top of the statistical gates owned by this module. Promotion
+# requires eval's PROMOTE (pass-rate +2pp, compute TPRT regression <= 5%,
+# anchor PPL <= 0.10, waste <= 20%); an INCONCLUSIVE ROI blocks promotion
+# even when the statistical gate alone would pass — missing evidence
+# never counts as evidence of improvement.
+ROI_VERDICT_PASS = "PROMOTE"
+
+
+def roi_veto(roi: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Evaluate the RFC-012 ROI verdict as a promotion veto (issue #170).
+
+    roi: the eval report's ROI decision record — at minimum
+    {verdict: PROMOTE|REJECT|INCONCLUSIVE}; PROMOTE records should carry
+    pass_rate_delta_pp / tprt_compute_regression / anchor_ppl_delta /
+    waste so the thresholds are re-checked here rather than trusted.
+    Returns None when the ROI does not block, else a dict explaining the
+    veto (consumed by gate_promotion).
+    """
+    if not roi:
+        return None
+    verdict = str(roi.get("verdict") or "").upper()
+    if verdict == ROI_VERDICT_PASS:
+        # Re-check the PROMOTE thresholds; a PROMOTE with out-of-band
+        # metrics is treated as INCONCLUSIVE (fail-closed).
+        drift = []
+        delta_pp = roi.get("pass_rate_delta_pp")
+        if isinstance(delta_pp, (int, float)) and delta_pp < 2.0:
+            drift.append(f"pass_rate_delta_pp={delta_pp} < 2.0")
+        tprt = roi.get("tprt_compute_regression")
+        if isinstance(tprt, (int, float)) and tprt > 0.05:
+            drift.append(f"tprt_compute_regression={tprt} > 0.05")
+        ppl = roi.get("anchor_ppl_delta")
+        if isinstance(ppl, (int, float)) and ppl > 0.10:
+            drift.append(f"anchor_ppl_delta={ppl} > 0.10")
+        waste = roi.get("waste")
+        if isinstance(waste, (int, float)) and waste > 0.20:
+            drift.append(f"waste={waste} > 0.20")
+        if drift:
+            return {
+                "blocked": True,
+                "verdict": verdict,
+                "reason": "ROI PROMOTE failed threshold re-check: " + "; ".join(drift),
+            }
+        return None
+    return {
+        "blocked": True,
+        "verdict": verdict or "MISSING",
+        "reason": (
+            f"ROI verdict {verdict or 'MISSING'} blocks promotion "
+            "(RFC-012: INCONCLUSIVE/REJECT never promotes)"
+        ),
+    }
+
 
 def wilson_ci(passes: int, n: int, z: float = WILSON_Z) -> tuple[float, float]:
     """Wilson score interval for a binomial proportion (deterministic).
@@ -71,6 +125,7 @@ def gate_promotion(
     floor: dict[str, Any] | None = None,
     min_n: int | None = None,
     z: float = WILSON_Z,
+    roi: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Decide promotion from counts via Wilson CI non-overlap (#134).
 
@@ -169,6 +224,22 @@ def gate_promotion(
             )
             return decision
     if ci_non_overlap(cand_ci, inc_ci):
+        # RFC-012 3a (#170): the ROI verdict is an additional veto applied
+        # AFTER the statistical gate — an INCONCLUSIVE/REJECT ROI blocks
+        # promotion even when the Wilson gate alone would pass.
+        veto = roi_veto(roi)
+        if veto is not None:
+            decision["roi_veto"] = veto
+            decision["reason"] = (
+                f"statistical gate passed ({decision['candidate_ci']} > "
+                f"{decision['incumbent_ci']}) but blocked by ROI: {veto['reason']}"
+            )
+            logger.warning(
+                "gate DISCARDED: statistical gate passed but ROI verdict %s "
+                "blocks promotion (#170 RFC-012 3a)",
+                veto["verdict"],
+            )
+            return decision
         decision["promoted"] = True
         decision["reason"] = (
             f"candidate CI {decision['candidate_ci']} strictly above "
