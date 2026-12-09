@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc61
+version: 1.0.0rc62
 updated: 2026-12-09
 owner: "@dahai"
 source_of_truth:
@@ -20,6 +20,10 @@ source_of_truth:
 - #133 office pilot closed honestly: office_execute execution reward shipped (PR #143), RFT round eval'd, contract gate REJECTED (overall 0.7812 < 0.80; must-not-flip regression on the surface-perturbation twin probe; token-cost +21.6%), wilson gate discard + claims row CL-035.
 
 # Changelog
+
+## 1.0.0rc62 (2026-12-09)
+
+- fix: close two ROI-veto bypass paths (#179, PR #180) — first-round default promote now consults the ROI verdict (require_roi=True makes an absent ROI fail-closed MISSING); regression-fallback point-comparison applies the veto before promoting. Legacy callers unchanged. 6 new tests, affected suites 70 passed.
 
 ## 1.0.0rc61 (2026-12-09)
 
