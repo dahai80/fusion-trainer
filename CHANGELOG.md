@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc60
+version: 1.0.0rc61
 updated: 2026-12-09
 owner: "@dahai"
 source_of_truth:
@@ -20,6 +20,10 @@ source_of_truth:
 - #133 office pilot closed honestly: office_execute execution reward shipped (PR #143), RFT round eval'd, contract gate REJECTED (overall 0.7812 < 0.80; must-not-flip regression on the surface-perturbation twin probe; token-cost +21.6%), wilson gate discard + claims row CL-035.
 
 # Changelog
+
+## 1.0.0rc61 (2026-12-09)
+
+- feat: RFC-012 production wiring (#176 + #177, PR #178) — ROI verdict reaches the promotion gate (`record_round --roi/--require-roi`, fail-closed MISSING for gated registrations, legacy callers unaffected) and `ft episodes ingest` exposes the stage-3b batch export on the CLI (manifest → qualification → DPO pairing → gated export, replay-identical hashes). 10 new tests.
 
 ## 1.0.0rc60 (2026-12-09)
 
