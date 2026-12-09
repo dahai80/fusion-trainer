@@ -208,10 +208,40 @@ def record_round(
     if gate:
         incumbent = incumbent_pass_rate(registry)
         if incumbent is None:
-            entry["status"] = "promoted"
-            entry["incumbent_pass_rate"] = None
-            entry["regression"] = None
-            logger.info("gate: no prior rounds — round %r promoted by default", label)
+            # RFC-012 3a (#179): the first-round default promote must honor
+            # the ROI veto too — with require_roi=True an evaluable PROMOTE
+            # verdict is required even with no incumbent to compare.
+            first_roi = (
+                roi
+                if roi is not None
+                else ({"verdict": "MISSING"} if require_roi else None)
+            )
+            from .promotion import roi_veto
+
+            veto = roi_veto(first_roi)
+            entry["roi_verdict"] = str((first_roi or {}).get("verdict") or "")
+            if veto is not None:
+                entry["roi_veto"] = veto
+                entry["status"] = "discarded"
+                entry["incumbent_pass_rate"] = None
+                entry["regression"] = None
+                entry["gate_reason"] = (
+                    f"no incumbent but ROI verdict {veto['verdict']} blocks "
+                    f"promotion: {veto['reason']}"
+                )
+                logger.warning(
+                    "gate DISCARDED round %r: first-round default promote "
+                    "blocked by ROI verdict %s (#179)",
+                    label,
+                    veto["verdict"],
+                )
+            else:
+                entry["status"] = "promoted"
+                entry["incumbent_pass_rate"] = None
+                entry["regression"] = None
+                logger.info(
+                    "gate: no prior rounds — round %r promoted by default", label
+                )
         elif gate_mode == "wilson":
             # Phase-2 statistical gate (#134): Wilson CI non-overlap vs the
             # incumbent record (+ optional E-2 floor band), counts from the
