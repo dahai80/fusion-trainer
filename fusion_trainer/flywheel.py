@@ -136,6 +136,8 @@ def record_round(
     allow_reconsume: bool = False,
     min_n: int | None = None,
     wilson_z: float | None = None,
+    roi: dict[str, Any] | None = None,
+    require_roi: bool = False,
 ) -> dict[str, Any]:
     """Append a flywheel round parsed from a fusion-eval summary.
 
@@ -222,13 +224,30 @@ def record_round(
                 gate_kwargs["min_n"] = min_n
             if wilson_z is not None:
                 gate_kwargs["z"] = wilson_z
+            # RFC-012 3a (#176): thread the eval ROI verdict into the gate.
+            # require_roi=True marks an RFC-012-gated registration — an
+            # absent ROI then becomes verdict MISSING (fail-closed), while
+            # legacy callers (no roi, no require_roi) keep the old shape.
+            effective_roi: dict[str, Any] | None = roi
+            if require_roi and roi is None:
+                # Explicit MISSING verdict: roi_veto({}) is a no-op by
+                # design (legacy callers), so the fail-closed path passes
+                # a record whose verdict blocks.
+                effective_roi = {"verdict": "MISSING"}
             decision = gate_promotion(
-                entry, incumbent_entry(registry), floor=floor_band, **gate_kwargs
+                entry,
+                incumbent_entry(registry),
+                floor=floor_band,
+                roi=effective_roi,
+                **gate_kwargs,
             )
             entry["gate_mode"] = decision["gate_mode"]
             entry["candidate_ci"] = decision.get("candidate_ci")
             entry["incumbent_ci"] = decision.get("incumbent_ci")
             entry["floor_ci"] = decision.get("floor_ci")
+            entry["roi_verdict"] = str((effective_roi or {}).get("verdict") or "")
+            if decision.get("roi_veto"):
+                entry["roi_veto"] = decision["roi_veto"]
             entry["gate_reason"] = decision["reason"]
             entry["incumbent_pass_rate"] = incumbent
             entry["regression"] = entry["pass_rate"] - incumbent

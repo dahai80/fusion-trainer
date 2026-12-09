@@ -16,6 +16,7 @@ converts fusion-eval trajectory exports into training-ready files.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -1693,6 +1694,10 @@ tasks_app = typer.Typer(
     help="Office task registry: corpora, validator gate, synthesis (#120)"
 )
 app.add_typer(tasks_app, name="tasks")
+episodes_app = typer.Typer(
+    help="RFC-012 stage 3b: qualified episode batch export (#177)"
+)
+app.add_typer(episodes_app, name="episodes")
 skills_app = typer.Typer(
     help="Skill library: mine procedural skills from positive rollouts (#123)"
 )
@@ -2324,6 +2329,20 @@ def flywheel_record(
         "--confidence",
         help="Wilson confidence level for the wilson gate (default 0.95).",
     ),
+    roi: str = typer.Option(
+        "",
+        "--roi",
+        help="Eval report ROI decision JSON ({verdict, pass_rate_delta_pp, ...}) "
+        "— RFC-012 3a: INCONCLUSIVE/REJECT vetoes promotion even on a "
+        "statistical pass (PROMOTE thresholds re-checked fail-closed)",
+    ),
+    require_roi: bool = typer.Option(
+        False,
+        "--require-roi",
+        help="RFC-012-gated registration: an absent ROI verdict blocks "
+        "promotion (fail-closed). Legacy calls without this flag are "
+        "unaffected.",
+    ),
     cache_path: str = typer.Option(
         "",
         "--cache-path",
@@ -2342,6 +2361,16 @@ def flywheel_record(
             from fusion_trainer.promotion import load_floor_band
 
             floor = load_floor_band(Path(floor_band))
+        roi_decision = None
+        if roi:
+            try:
+                roi_decision = json.loads(Path(roi).read_text(encoding="utf-8"))
+            except ValueError as exc:
+                typer.echo(f"Error: --roi is not valid JSON: {exc}", err=True)
+                raise typer.Exit(1)
+            if not isinstance(roi_decision, dict):
+                typer.echo("Error: --roi must be a JSON object", err=True)
+                raise typer.Exit(1)
         entry = record_round(
             cache_path or _default_cache_path(),
             label=label,
@@ -2359,6 +2388,8 @@ def flywheel_record(
             allow_reconsume=allow_reconsume,
             min_n=min_n,
             wilson_z=_wilson_z(confidence),
+            roi=roi_decision,
+            require_roi=require_roi,
         )
     except FlywheelError as exc:
         typer.echo(f"Error: {exc}", err=True)
@@ -2813,6 +2844,104 @@ def flywheel_ingest(
         f"metadata_only={stats['metadata_only']})"
     )
     typer.echo("Next: rollouts-to-sft / rollouts-to-grpo on the sink file")
+
+
+# ---------------------------------------------------------------------------
+# Episodes (RFC-012 stage 3b, #177)
+# ---------------------------------------------------------------------------
+
+
+@episodes_app.command(name="ingest")
+def episodes_ingest(
+    manifest: str = typer.Option(
+        ...,
+        "--manifest",
+        help="Episode manifest JSONL (RFC-012 3b schema: episode_id, task_id, "
+        "diff, test_exit, outcome, pair_group_id, redaction/consent fields)",
+    ),
+    out: str = typer.Option(..., "--out", help="Output directory for the batch export"),
+    anchor_sft: str = typer.Option(
+        "",
+        "--anchor-sft",
+        help="Anchor SFT JSONL mixed in at 75:25 (episode:anchor)",
+    ),
+    anchor_dpo: str = typer.Option(
+        "", "--anchor-dpo", help="Anchor DPO JSONL mixed in at 75:25"
+    ),
+    thresholds: str = typer.Option(
+        "",
+        "--thresholds",
+        help="Per-domain volume thresholds JSON ({sft: N, dpo: N}, "
+        "default 200/100) — export is blocked below them",
+    ),
+):
+    """Qualified episode batch export (RFC-012 3b, #177).
+
+    Runs manifest load -> qualification -> DPO pairing -> batch export with
+    the existing gates (per-domain thresholds, 75:25 anchor mixing,
+    replay-identical manifest hashes).
+    """
+    from pathlib import Path
+
+    from fusion_trainer.dataset.episode_ingest import (
+        EpisodeIngestError,
+        build_dpo_pairs,
+        export_batch,
+        load_episode_manifest,
+        qualified_sft,
+    )
+
+    logger = logging.getLogger("fusion_trainer")
+    try:
+        records, digest = load_episode_manifest(Path(manifest))
+        sft_samples = qualified_sft(records)
+        dpo_pairs = build_dpo_pairs(records)
+        logger.info(
+            "episodes ingest: manifest sha=%s qualified_sft=%d dpo_pairs=%d",
+            digest[:12],
+            len(sft_samples),
+            len(dpo_pairs),
+        )
+        th = None
+        if thresholds:
+            try:
+                th = json.loads(thresholds)
+            except ValueError as exc:
+                typer.echo(f"Error: --thresholds is not valid JSON: {exc}", err=True)
+                raise typer.Exit(1)
+            if not isinstance(th, dict):
+                typer.echo("Error: --thresholds must be a JSON object", err=True)
+                raise typer.Exit(1)
+        anchor_a = _read_jsonl(anchor_sft) if anchor_sft else None
+        anchor_b = _read_jsonl(anchor_dpo) if anchor_dpo else None
+        result = export_batch(
+            sft_samples,
+            dpo_pairs,
+            Path(out),
+            anchor_sft=anchor_a,
+            anchor_dpo=anchor_b,
+            thresholds=th,
+        )
+    except EpisodeIngestError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1)
+    splits = result.get("splits") or {}
+    typer.echo(
+        f"Episode batch exported: out={out} "
+        f"manifest_sha={digest[:12]} sft={splits.get('sft_final')} "
+        f"dpo={splits.get('dpo_final')} "
+        f"(gates passed={result.get('gates', {}).get('passed')})"
+    )
+    typer.echo(f"Manifest: {Path(out) / 'batch_manifest.json'}")
+
+
+def _read_jsonl(path: str) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line:
+            rows.append(json.loads(line))
+    return rows
 
 
 # ---------------------------------------------------------------------------
