@@ -165,3 +165,91 @@ def test_cli_record_rejects_bad_roi_json(tmp_path):
     )
     assert result.exit_code == 1
     assert "not valid JSON" in result.output
+
+
+def test_first_round_require_roi_blocks_absent(tmp_path):
+    entry = record_round(
+        str(tmp_path / "fw"),
+        label="r1",
+        checkpoint="ck1",
+        summary_path=_summary(tmp_path, "r1", 1.0),
+        gate=True,
+        gate_mode="wilson",
+        require_roi=True,
+    )
+    assert entry["status"] == "discarded"
+    assert entry["roi_verdict"] == "MISSING"
+    assert entry["roi_veto"]["blocked"] is True
+
+
+def test_first_round_inconclusive_roi_discarded(tmp_path):
+    roi = {"verdict": "INCONCLUSIVE", "reason": "no anchor data"}
+    entry = record_round(
+        str(tmp_path / "fw"),
+        label="r1",
+        checkpoint="ck1",
+        summary_path=_summary(tmp_path, "r1", 1.0),
+        gate=True,
+        gate_mode="wilson",
+        roi=roi,
+    )
+    assert entry["status"] == "discarded"
+    assert entry["roi_verdict"] == "INCONCLUSIVE"
+
+
+def test_first_round_clean_promote_roi_promotes(tmp_path):
+    roi = {
+        "verdict": "PROMOTE",
+        "pass_rate_delta_pp": 50.0,
+        "tprt_compute_regression": 0.0,
+        "anchor_ppl_delta": 0.0,
+        "waste": 0.0,
+    }
+    entry = record_round(
+        str(tmp_path / "fw"),
+        label="r1",
+        checkpoint="ck1",
+        summary_path=_summary(tmp_path, "r1", 1.0),
+        gate=True,
+        gate_mode="wilson",
+        roi=roi,
+    )
+    assert entry["status"] == "promoted"
+    assert entry["roi_verdict"] == "PROMOTE"
+
+
+def test_first_round_legacy_no_roi_promotes(tmp_path):
+    entry = record_round(
+        str(tmp_path / "fw"),
+        label="r1",
+        checkpoint="ck1",
+        summary_path=_summary(tmp_path, "r1", 1.0),
+        gate=True,
+        gate_mode="wilson",
+    )
+    assert entry["status"] == "promoted"
+    assert entry["roi_verdict"] == ""
+
+
+def test_regression_fallback_vetoed_by_inconclusive_roi():
+    from fusion_trainer.promotion import gate_promotion
+
+    candidate = {"pass_rate": 0.6, "passed": 30, "total": 30}
+    incumbent = {"pass_rate": 0.5, "passed": 0, "total": 0}
+    decision = gate_promotion(
+        candidate, incumbent, roi={"verdict": "INCONCLUSIVE", "reason": "x"}
+    )
+    assert decision["gate_mode"] == "regression-fallback"
+    assert decision["promoted"] is False
+    assert decision["roi_veto"]["blocked"] is True
+    assert "blocked by ROI" in decision["reason"]
+
+
+def test_regression_fallback_legacy_promotes_without_roi():
+    from fusion_trainer.promotion import gate_promotion
+
+    candidate = {"pass_rate": 0.6, "passed": 30, "total": 30}
+    incumbent = {"pass_rate": 0.5, "passed": 0, "total": 0}
+    decision = gate_promotion(candidate, incumbent)
+    assert decision["gate_mode"] == "regression-fallback"
+    assert decision["promoted"] is True

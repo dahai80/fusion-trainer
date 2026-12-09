@@ -182,6 +182,21 @@ def gate_promotion(
             f"— degraded to #82 point regression check {cand_rate:.4f} vs "
             f"{inc_rate:.4f}"
         )
+        # RFC-012 3a (#179): the fallback must not bypass the ROI veto —
+        # a point-comparison promotion still consults the verdict.
+        veto = roi_veto(roi)
+        if veto is not None:
+            decision["roi_veto"] = veto
+            decision["promoted"] = False
+            decision["reason"] = (
+                decision["reason"] + f"; blocked by ROI: {veto['reason']}"
+            )
+            logger.warning(
+                "gate DISCARDED (regression-fallback): ROI verdict %s blocks "
+                "promotion (#179)",
+                veto["verdict"],
+            )
+            return decision
         logger.warning(
             "gate: Wilson CI unavailable (n=%d/%d) — DEGRADED to point "
             "regression check %.4f vs %.4f (register repeat data for the "
