@@ -7,8 +7,8 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc62
-updated: 2026-12-09
+version: 1.0.0rc63
+updated: 2026-12-12
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -20,6 +20,10 @@ source_of_truth:
 - #133 office pilot closed honestly: office_execute execution reward shipped (PR #143), RFT round eval'd, contract gate REJECTED (overall 0.7812 < 0.80; must-not-flip regression on the surface-perturbation twin probe; token-cost +21.6%), wilson gate discard + claims row CL-035.
 
 # Changelog
+
+## 1.0.0rc63 (2026-12-12)
+
+- docs: refresh CLAUDE.md — distill AGENTS.md cross-repo rules (repo-scope-only changes, port-registry register-before-binding, setproctitle process naming), the bridge env-var isolation gotcha (`FUSION_TRAINER_MLX_PORT` never inherits `FUSION_MLX_PORT`), the no-direct-master-commit rule, and the missing module map (sft/, rlsl/, lease.py, bnup/episode/cowork ingest). Also pruned 6 fully-merged remote branches; no code changes.
 
 ## 1.0.0rc62 (2026-12-09)
 
