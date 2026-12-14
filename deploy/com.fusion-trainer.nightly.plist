@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Nightly flywheel round (#181): lease-gated SFT -> eval -> gated record.
+     Schedule 03:00 local; TRAINING_MODE must be set so the round acquires a
+     memory lease from the engine control plane (set TRAINING_MODE=off only on
+     shared/dev hosts where the round should skip the lease entirely). -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.fusion-trainer.nightly</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/dahai/fusion/.venv/bin/ft</string>
+        <string>flywheel</string>
+        <string>nightly</string>
+        <string>--model</string>
+        <string>qwen3-27b-8bit</string>
+        <string>--results-dir</string>
+        <string>/Users/dahai/fusion/fusion-eval/results</string>
+        <string>--preset</string>
+        <string>sft_7b_lora</string>
+        <string>--eval-command</string>
+        <string>fusion-eval run --model {model} --out $(dirname {summary})</string>
+        <string>--require-roi</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/dahai/fusion/fusion-trainer</string>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>3</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>/Users/dahai/fusion/fusion-trainer/logs/nightly.stdout.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/Users/dahai/fusion/fusion-trainer/logs/nightly.stderr.log</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/Users/dahai/fusion/.venv/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>TRAINING_MODE</key>
+        <string>nightly</string>
+        <key>FUSION_TRAINER_LEASE_GB</key>
+        <string>24</string>
+        <key>FUSION_MLX_PORT</key>
+        <string>11434</string>
+    </dict>
+</dict>
+</plist>
