@@ -2935,6 +2935,83 @@ def episodes_ingest(
     typer.echo(f"Manifest: {Path(out) / 'batch_manifest.json'}")
 
 
+@datasets_app.command(name="profile")
+def datasets_profile(
+    dataset_file: str = typer.Argument(..., help="Dataset file (.jsonl) to profile"),
+    max_seq_length: int = typer.Option(
+        4096,
+        "--max-seq",
+        help="Candidate max_seq_length for the over-length truncation check",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
+):
+    """Profile token-length distribution: P50/P95/P99/Max + over-length ratio (M1).
+
+    Deterministic chars/4 token estimate — catches the long-tail trajectory
+    that silently multiplies activation memory before a job is submitted.
+    """
+    from fusion_trainer.dataset.profile import profile_dataset
+
+    try:
+        report = profile_dataset(dataset_file, max_seq_length=max_seq_length)
+    except FileNotFoundError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1)
+    except ValueError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1)
+    if as_json:
+        typer.echo(json.dumps(report, indent=4))
+        return
+    typer.echo(f"Dataset: {report['path']}")
+    typer.echo(f"  rows:            {report['rows']}")
+    typer.echo(f"  malformed rows:  {report['malformed_rows']}")
+    typer.echo(f"  tokens p50:      {report['p50']}")
+    typer.echo(f"  tokens p95:      {report['p95']}")
+    typer.echo(f"  tokens p99:      {report['p99']}")
+    typer.echo(f"  tokens max:      {report['max']}")
+    typer.echo(
+        f"  over length:     {report['over_length_rows']} rows "
+        f"({report['over_length_ratio'] * 100:.2f}%) above max_seq_length={report['max_seq_length']}"
+    )
+    for s in report.get("suggestions", []):
+        typer.echo(f"  suggestion:      {s}")
+
+
+@app.command()
+def doctor(
+    mlx_port: int = typer.Option(
+        None,
+        "--mlx-port",
+        envvar="FUSION_MLX_PORT",
+        help="fusion-mlx engine port to probe",
+    ),
+):
+    """One-shot environment diagnosis: engine, gateway, keys, memory, disk (M1)."""
+    from fusion_trainer.doctor import run_doctor
+
+    port = mlx_port if mlx_port is not None else _default_mlx_port_safe()
+    report = run_doctor(port)
+    for check in report["checks"]:
+        marker = (
+            "OK  "
+            if check["ok"]
+            else ("FAIL" if check["severity"] == "fatal" else "WARN")
+        )
+        typer.echo(f"[{marker}] {check['name']}: {check['detail']}")
+        if check["fix"]:
+            typer.echo(f"       fix: {check['fix']}")
+    fatal = report["fatal_count"]
+    warn = report["warn_count"]
+    if report["ok"]:
+        typer.echo(f"doctor: OK ({warn} warning(s))")
+    else:
+        typer.echo(
+            f"doctor: {fatal} fatal check(s) failed, {warn} warning(s)", err=True
+        )
+        raise typer.Exit(1)
+
+
 def _read_jsonl(path: str) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for line in Path(path).read_text(encoding="utf-8").splitlines():

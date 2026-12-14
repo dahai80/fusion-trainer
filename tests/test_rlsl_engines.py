@@ -601,3 +601,94 @@ class TestRLSLEngine:
             assert result["status"] == "completed"
             assert calls[0]["method"] == "dpo"
             assert len(calls[0]["preference_pairs"]) == 3
+
+    def test_run_dpo_autogc_large_base(self, monkeypatch, caplog):
+        # M1 guardrail: DPO on a >=14B base auto-enables gradient_checkpointing
+        # (chosen+rejected forwards ~2x SFT activation memory, issue #83).
+        import json
+        import logging
+
+        # 27B estimate exceeds this host's physical memory — the admission
+        # gate is exercised by test_memory_guard; here we test the auto-GC
+        # mutation only, so disable the gate for the mocked run.
+        monkeypatch.setenv("FUSION_TRAINER_MEMORY_GUARD", "off")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_path = Path(tmpdir) / "pref.jsonl"
+            with open(data_path, "w") as f:
+                for i in range(3):
+                    f.write(
+                        json.dumps({"prompt": f"Q{i}", "chosen": "c", "rejected": "r"})
+                        + "\n"
+                    )
+            config = TrainerConfig(
+                dataset=DatasetConfig(path=str(data_path)),
+                sft=SFTConfig(model="Qwen3-27B-8bit"),
+                rlsl=RLSLConfig(
+                    method="dpo", run_name="autogc", gradient_checkpointing=False
+                ),
+                cache_path=tmpdir,
+            )
+            calls = _patch_pref_client(monkeypatch)
+            engine = RLSLEngine(config)
+            with caplog.at_level(
+                logging.WARNING, logger="fusion_trainer.rlsl.pipeline"
+            ):
+                result = engine.run()
+            assert result["status"] == "completed"
+            assert config.rlsl.gradient_checkpointing is True
+            assert calls[0]["config"]["gradient_checkpointing"] is True
+            assert any("auto-enabled" in rec.message for rec in caplog.records)
+
+    def test_run_dpo_no_autogc_small_base(self, monkeypatch):
+        # Small base (<14B): no auto-enable, config untouched.
+        import json
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_path = Path(tmpdir) / "pref.jsonl"
+            with open(data_path, "w") as f:
+                for i in range(3):
+                    f.write(
+                        json.dumps({"prompt": f"Q{i}", "chosen": "c", "rejected": "r"})
+                        + "\n"
+                    )
+            config = TrainerConfig(
+                dataset=DatasetConfig(path=str(data_path)),
+                sft=SFTConfig(model="qwen3-1.7b-4bit"),
+                rlsl=RLSLConfig(
+                    method="dpo", run_name="no_autogc", gradient_checkpointing=False
+                ),
+                cache_path=tmpdir,
+            )
+            _patch_pref_client(monkeypatch)
+            engine = RLSLEngine(config)
+            result = engine.run()
+            assert result["status"] == "completed"
+            assert config.rlsl.gradient_checkpointing is False
+
+    def test_run_dpo_explicit_gc_untouched(self, monkeypatch):
+        # Config explicitly set: no override either way; small base with
+        # explicit True stays True without the auto-enable warning.
+        import json
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_path = Path(tmpdir) / "pref.jsonl"
+            with open(data_path, "w") as f:
+                for i in range(3):
+                    f.write(
+                        json.dumps({"prompt": f"Q{i}", "chosen": "c", "rejected": "r"})
+                        + "\n"
+                    )
+            config = TrainerConfig(
+                dataset=DatasetConfig(path=str(data_path)),
+                sft=SFTConfig(model="test-model"),
+                rlsl=RLSLConfig(
+                    method="dpo", run_name="explicit_gc", gradient_checkpointing=True
+                ),
+                cache_path=tmpdir,
+            )
+            calls = _patch_pref_client(monkeypatch)
+            engine = RLSLEngine(config)
+            result = engine.run()
+            assert result["status"] == "completed"
+            assert calls[0]["config"]["gradient_checkpointing"] is True

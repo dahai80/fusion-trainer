@@ -27,6 +27,9 @@ jobs:
       - name: ruff check
         run: ruff check .
 
+      - name: version sync check
+        run: python3 scripts/check_version_sync.py
+
       # NOTE: ruff format --check 暂不纳入门禁——master 上有 5 个历史文件
       # 未格式化,纳入会立即飘红。待单独清理 issue 落地后再启用。
 

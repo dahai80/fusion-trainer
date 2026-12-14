@@ -611,12 +611,31 @@ class TestVLMTraining:
             assert "mxfp8" not in cfg_sent
             assert staged == []  # VLM path must NOT stage a chat-messages jsonl
 
-    def test_run_training_vlm_qlora_warns_no_quantize(self, monkeypatch, caplog):
-        # VLMFineTuneConfig has no quantize field; method="qlora" on a VLM
-        # run degrades to plain LoRA with a loud warning (fail-visible), and
-        # no quantize_base/quant_bits are sent upstream.
+    def test_run_training_vlm_qlora_fails_closed_by_default(self, monkeypatch):
+        # M1 guardrail: VLMFineTuneConfig has no quantize field (#797);
+        # method="qlora" on a VLM run now fails closed instead of silently
+        # degrading to unquantized plain LoRA (memory surprise).
+        monkeypatch.delenv("FUSION_TRAINER_ALLOW_VLM_DEGRADE", raising=False)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg = _make_vlm_config(
+                method="qlora", cache_path=tmpdir, dataset_path="/tmp/vlm_ds"
+            )
+            trainer = SFTTrainer(cfg)
+            train_loader = [{"input": "Q", "output": "A"}]
+            _patch_mlx_client_vlm(monkeypatch)
+            from fusion_trainer.mlx_client import MLXFineTuneError
+
+            with pytest.raises(MLXFineTuneError, match="FUSION_TRAINER_ALLOW_VLM_DEGRADE"):
+                trainer._run_training(train_loader, [])
+
+    def test_run_training_vlm_qlora_degrade_with_explicit_opt_in(
+        self, monkeypatch, caplog
+    ):
+        # Explicit escape hatch keeps the old degrade behavior with a loud
+        # warning: FUSION_TRAINER_ALLOW_VLM_DEGRADE=1 -> plain LoRA.
         import logging
 
+        monkeypatch.setenv("FUSION_TRAINER_ALLOW_VLM_DEGRADE", "1")
         with tempfile.TemporaryDirectory() as tmpdir:
             cfg = _make_vlm_config(
                 method="qlora", cache_path=tmpdir, dataset_path="/tmp/vlm_ds"
