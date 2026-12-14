@@ -641,9 +641,13 @@ class TestRLSLEngine:
             assert any("auto-enabled" in rec.message for rec in caplog.records)
 
     def test_run_dpo_no_autogc_small_base(self, monkeypatch):
-        # Small base (<14B): no auto-enable, config untouched.
+        # Small base (<14B): no auto-enable, config untouched. Memory-guard
+        # opt-out — the admission gate is host-memory-relative (CI runners
+        # have ~7-14GB); this test asserts the absence of the auto-enable
+        # mutation, not the gate (covered in test_memory_guard).
         import json
 
+        monkeypatch.setenv("FUSION_TRAINER_MEMORY_GUARD", "off")
         with tempfile.TemporaryDirectory() as tmpdir:
             data_path = Path(tmpdir) / "pref.jsonl"
             with open(data_path, "w") as f:
