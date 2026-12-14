@@ -2449,6 +2449,98 @@ def flywheel_mark(
     )
 
 
+@flywheel_app.command(name="nightly")
+def flywheel_nightly(
+    model: str = typer.Option(..., "--model", help="Base model id for the SFT round"),
+    results_dir: str = typer.Option(
+        ...,
+        "--results-dir",
+        help="fusion-eval results dir with trajectories*.json exports",
+    ),
+    cache_path: str = typer.Option(
+        "",
+        "--cache-path",
+        help="Cache dir holding flywheel.json (default: FUSION_TRAINER_CACHE)",
+    ),
+    output_dir: str = typer.Option(
+        "", "--output-dir", help="Round output dir (default: <cache>/nightly/<date>)"
+    ),
+    eval_command: str = typer.Option(
+        "",
+        "--eval-command",
+        help="Eval shell command; {model} and {summary} placeholders are substituted",
+    ),
+    summary: str = typer.Option(
+        "", "--summary", help="Path the eval command writes its fusion-eval summary to"
+    ),
+    preset: str = typer.Option(
+        "sft_7b_lora", "--preset", help="SFT preset passed to run_sft.sh"
+    ),
+    mlx_port: int = typer.Option(11434, "--mlx-port", envvar="FUSION_MLX_PORT"),
+    gateway_url: str = typer.Option(
+        "http://localhost:11432",
+        "--gateway-url",
+        help="Gateway base URL for canary registration",
+    ),
+    traffic_share: float = typer.Option(0.1, "--traffic-share", min=0.0, max=1.0),
+    roi: str = typer.Option("", "--roi", help="Path to ROI verdict JSON for the gate"),
+    require_roi: bool = typer.Option(
+        False,
+        "--require-roi",
+        help="Fail-closed the gate when no ROI verdict is provided",
+    ),
+    label: str = typer.Option(
+        "", "--label", help="Round label (default: nightly-<ts>)"
+    ),
+):
+    """One lease-gated nightly round: eval trajectories -> SFT -> eval -> gated record (#181).
+
+    Lease budget from FUSION_TRAINER_LEASE_GB (default 24); TRAINING_MODE=off
+    skips lease acquisition on shared/dev hosts. TRAINING_MODE nightlies react
+    to lease PREEMPT through the SFT script's SIGTERM drain (#168 contract).
+    Canary registration is best-effort fail-soft (gateway StickyCanaryRouter
+    is an upstream gap).
+    """
+    import time as _time
+
+    from fusion_trainer.config import _default_cache_path
+    from fusion_trainer.nightly_flywheel import NightlyFlywheelError, run_nightly_round
+
+    cache = cache_path or _default_cache_path()
+    out = output_dir or str(Path(cache) / "nightly" / _time.strftime("%Y%m%d"))
+    effective_label = label or f"nightly-{_time.strftime('%Y%m%d-%H%M%S')}"
+    try:
+        result = run_nightly_round(
+            model=model,
+            results_dir=results_dir,
+            cache_path=cache,
+            output_dir=out,
+            label=effective_label,
+            port=mlx_port,
+            preset=preset,
+            eval_command=eval_command,
+            summary_path=summary,
+            gateway_url=gateway_url,
+            traffic_share=traffic_share,
+            require_roi=require_roi,
+            roi_path=roi,
+        )
+    except NightlyFlywheelError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1)
+    except RuntimeError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"Nightly round: status={result['status']} label={effective_label}")
+    entry = result.get("round") or {}
+    typer.echo(f"  pass_rate={entry.get('pass_rate')} dataset={result.get('dataset')}")
+    canary = result.get("canary") or {}
+    if not canary.get("registered"):
+        typer.echo(f"  canary: not registered ({canary.get('reason')})")
+    if entry.get("status") == "discarded":
+        raise typer.Exit(3)
+
+
 @flywheel_app.command(name="status")
 def flywheel_status(
     cache_path: str = typer.Option(

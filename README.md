@@ -7,7 +7,7 @@ doc_type: readme
 title: { zh: "fusion-trainer 说明", en: "fusion-trainer readme" }
 audience: engineer
 status: draft
-version: 1.0.0rc65
+version: 1.0.0rc66
 updated: 2026-12-14
 owner: "@dahai"
 source_of_truth:
@@ -153,6 +153,9 @@ fusion-* products (consumption layer)
 - **DPO/ORPO auto-checkpointing** ✅ — bases ≥ 14B auto-enable `gradient_checkpointing` (chosen+rejected forwards ≈ 2× SFT activation memory; issue #83 live evidence). Explicit config still wins.
 - **VLM QLoRA fail-closed** ✅ — `method=qlora` on a VLM run refuses to silently degrade to unquantized plain LoRA ([#797](https://github.com/dahai80/fusion-mlx/issues/797)); explicit opt-in `FUSION_TRAINER_ALLOW_VLM_DEGRADE=1` keeps the old warn+degrade.
 - **Version-sync CI guard** ✅ — `scripts/check_version_sync.py` fails CI when the README frontmatter version drifts from `fusion_trainer/_version.py`.
+
+### Nightly Flywheel (issue #181)
+- **`ft flywheel nightly`** ✅ — one lease-gated nightly round: mine SFT rows from fusion-eval trajectory exports → acquire an engine memory lease (`FUSION_TRAINER_LEASE_GB`, `TRAINING_MODE=off` skips on shared hosts) → run `scripts/run_sft.sh` (PREEMPT terminates the subprocess through the #168 SIGTERM drain) → run eval → Wilson-gated `record_round` → best-effort sticky-canary registration (fail-soft; gateway StickyCanaryRouter pending [fusion-gateway#836](https://github.com/dahai80/fusion-gateway/issues/836), supervisor lease RPC pending [fusion-supervisor#202](https://github.com/dahai80/fusion-supervisor/issues/202)). launchd schedule: `deploy/com.fusion-trainer.nightly.plist`. Exit 3 = gate discarded the round.
 
 ---
 

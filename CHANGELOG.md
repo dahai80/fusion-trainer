@@ -7,12 +7,16 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc65
+version: 1.0.0rc66
 updated: 2026-12-14
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
+
+## v1.0.0rc66 (2026-12-14)
+
+- feat: NightlyFlywheel (#181) — `ft flywheel nightly`: lease-gated eval-trajectory -> SFT -> eval -> Wilson-gated record -> sticky-canary (fail-soft); launchd plist in deploy/; upstream gaps filed (fusion-gateway#836 canary router, fusion-supervisor#202 lease RPC)
 
 ## v1.0.0rc65 (2026-12-14)
 
