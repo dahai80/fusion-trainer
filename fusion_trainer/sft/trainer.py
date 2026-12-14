@@ -522,15 +522,30 @@ class SFTTrainer:
         if method == "qlora":
             # VLMFineTuneConfig has NO quantize field — mlx-vlm QLoRA
             # semantics differ from mlx-lm and are not exposed upstream
-            # (#797). Degrade to plain LoRA + fail-visible warning so the
-            # user knows VLM QLoRA did not happen.
-            logger.warning(
-                "VLM method='qlora' is not supported by fusion-mlx's VLM "
-                "endpoint (VLMFineTuneConfig has no quantize field, #797); "
-                "falling back to plain LoRA (full_finetune=False). "
-                "No base quantization will occur."
-            )
-            full_finetune = False
+            # (#797). M1 guardrail: silent degrade to plain LoRA surprised
+            # operators with a much larger memory footprint than planned,
+            # so the degrade is now fail-closed. Escape hatch is explicit:
+            # FUSION_TRAINER_ALLOW_VLM_DEGRADE=1 keeps the old warning +
+            # plain-LoRA fallback.
+            if (
+                os.environ.get("FUSION_TRAINER_ALLOW_VLM_DEGRADE", "").strip().lower()
+                == "1"
+            ):
+                logger.warning(
+                    "VLM method='qlora' is not supported by fusion-mlx's VLM "
+                    "endpoint (#797); FUSION_TRAINER_ALLOW_VLM_DEGRADE=1 set "
+                    "— degrading to plain LoRA (full_finetune=False). No base "
+                    "quantization will occur."
+                )
+                full_finetune = False
+            else:
+                raise MLXFineTuneError(
+                    "VLM method='qlora' is not supported by fusion-mlx's VLM "
+                    "endpoint (VLMFineTuneConfig has no quantize field, #797); "
+                    "refusing to silently degrade to unquantized LoRA. Use "
+                    "--method lora for VLM, or set FUSION_TRAINER_ALLOW_VLM_DEGRADE=1 "
+                    "to accept the memory cost of plain LoRA."
+                )
         elif method == "full":
             full_finetune = True
         else:

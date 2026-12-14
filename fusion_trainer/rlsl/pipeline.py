@@ -75,6 +75,25 @@ class RLSLEngine:
 
         method = self.rlsl_cfg.method
 
+        # M1 guardrail: DPO holds chosen+rejected forwards (~2x SFT activation
+        # memory), so bases >= 14B get gradient_checkpointing auto-enabled
+        # unless explicitly turned off by config (issue #83 live evidence:
+        # 27B-8bit OOM without it). Deterministic, logged loudly, never
+        # silently downgraded.
+        if method in ("dpo", "orpo") and not self.rlsl_cfg.gradient_checkpointing:
+            from ..memory_guard import MODEL_SIZE_RE
+
+            match = MODEL_SIZE_RE.search(self.config.sft.model or "")
+            if match and float(match.group(1)) >= 14.0:
+                self.rlsl_cfg.gradient_checkpointing = True
+                logger.warning(
+                    "%s on %sB base: gradient_checkpointing auto-enabled "
+                    "(DPO/ORPO hold ~2x SFT activation memory; set "
+                    "gradient_checkpointing=false in config to override)",
+                    method.upper(),
+                    match.group(1),
+                )
+
         # Capability plan §1.3: unified-memory admission gate (same contract
         # as the SFT path — fail-visible before any job submission).
         from ..memory_guard import precheck
@@ -84,7 +103,11 @@ class RLSLEngine:
             quant_bits=self.config.sft.quant_bits,
             batch_size=self.config.sft.batch_size,
             max_seq_length=self.dataset_cfg.max_seq_length,
-            gradient_checkpointing=self.config.sft.gradient_checkpointing,
+            gradient_checkpointing=(
+                self.rlsl_cfg.gradient_checkpointing
+                if method in ("dpo", "orpo")
+                else self.config.sft.gradient_checkpointing
+            ),
             memory_limit_gb=self.config.sft.memory_limit_gb,
         )
         if not guard["ok"]:
