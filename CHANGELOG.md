@@ -7,8 +7,8 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc63
-updated: 2026-12-12
+version: 1.0.0rc64
+updated: 2026-12-14
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -20,6 +20,10 @@ source_of_truth:
 - #133 office pilot closed honestly: office_execute execution reward shipped (PR #143), RFT round eval'd, contract gate REJECTED (overall 0.7812 < 0.80; must-not-flip regression on the surface-perturbation twin probe; token-cost +21.6%), wilson gate discard + claims row CL-035.
 
 # Changelog
+
+## 1.0.0rc64 (2026-12-14)
+
+- feat: M1 closeout (PR #182) — `ft doctor` one-shot environment diagnostics (engine reachability fatal; gateway/hub-key/sandbox/memory warn; disk fatal; reports `iogpu.wired_limit_mb` Metal ceiling) and `ft datasets profile` deterministic chars/4 token-length distribution (P50/P95/P99/Max + over-length ratio, exit 2 on long tail) to catch the 1% trajectory tail that multiplies activation memory before submission. Memory guardrails: DPO/ORPO auto-enable `gradient_checkpointing` on >=14B bases (issue #83 live evidence; explicit config wins); VLM `method=qlora` now fail-closed instead of silently degrading to unquantized plain LoRA (escape hatch `FUSION_TRAINER_ALLOW_VLM_DEGRADE=1`). Hygiene: `scripts/check_version_sync.py` in CI lint job locks README frontmatter version to `_version.py`. 1130 tests.
 
 ## 1.0.0rc63 (2026-12-12)
 
