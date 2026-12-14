@@ -7,12 +7,17 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc64
+version: 1.0.0rc65
 updated: 2026-12-14
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
+
+## v1.0.0rc65 (2026-12-14)
+
+- docs: M1 memory-governance feature block in README (ft doctor, ft datasets profile, DPO auto-checkpointing, VLM qlora fail-closed, version-sync CI)
+- fix: memory-guard opt-out in small-base auto-GC test (CI runners ~7GB, host-relative gate)
 
 ## 1.0.0rc53 (2026-11-29)
 
