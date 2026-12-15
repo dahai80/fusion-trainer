@@ -193,6 +193,7 @@ def run_nightly_round(
     summary_path: str = "",
     gateway_url: str = "http://localhost:11432",
     traffic_share: float = 0.1,
+    canary_verdict: str = "hold",
     require_roi: bool = False,
     roi_path: str = "",
     run_sft_fn: Callable[..., dict[str, Any]] | None = None,
@@ -289,8 +290,14 @@ def run_nightly_round(
             with contextlib.suppress(Exception):
                 lease.release()
 
-    canary = _register_sticky_canary(
-        gateway_url, str(sft_result.get("adapter_dir", "")), traffic_share
+    from .canary import apply_canary_verdict
+
+    canary = apply_canary_verdict(
+        gateway_url,
+        model,
+        str(sft_result.get("adapter_dir", "")),
+        canary_verdict,
+        traffic_share,
     )
     logger.info(
         "nightly: round %s complete — status=%s canary_registered=%s",
