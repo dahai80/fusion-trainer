@@ -126,6 +126,35 @@ def test_round_happy_path(tmp_path, monkeypatch):
     assert "messages" in reg
 
 
+def test_round_promote_verdict_uses_real_canary_consumer(tmp_path, monkeypatch):
+    import fusion_trainer.lease as lease_mod
+
+    monkeypatch.setattr(lease_mod, "MemoryLeaseGuard", _fake_lease(monkeypatch))
+    calls = []
+
+    def fake_verdict(gateway_url, model, adapter, verdict, traffic_share=0.1):
+        calls.append((gateway_url, model, adapter, verdict, traffic_share))
+        return {"registered": True, "action": "promoted"}
+
+    monkeypatch.setattr("fusion_trainer.canary.apply_canary_verdict", fake_verdict)
+    result = nf.run_nightly_round(
+        model="m-7b-4bit",
+        results_dir=str(_mk_export(tmp_path)),
+        cache_path=str(tmp_path / "fw"),
+        output_dir=str(tmp_path / "out"),
+        label="n-verdict",
+        summary_path=str(_mk_summary(tmp_path)),
+        run_sft_fn=lambda **kw: {"adapter_dir": str(tmp_path / "sft")},
+        run_eval_fn=lambda **kw: {"summary": str(kw["summary_path"])},
+        gateway_url="http://localhost:59993",
+        canary_verdict="promote",
+    )
+    assert result["canary"]["action"] == "promoted"
+    assert calls == [
+        ("http://localhost:59993", "m-7b-4bit", str(tmp_path / "sft"), "promote", 0.1)
+    ]
+
+
 def test_round_thin_slice_aborts(tmp_path, monkeypatch):
     import fusion_trainer.lease as lease_mod
 

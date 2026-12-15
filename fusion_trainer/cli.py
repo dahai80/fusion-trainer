@@ -2483,6 +2483,11 @@ def flywheel_nightly(
         help="Gateway base URL for canary registration",
     ),
     traffic_share: float = typer.Option(0.1, "--traffic-share", min=0.0, max=1.0),
+    canary_verdict: str = typer.Option(
+        "hold",
+        "--canary-verdict",
+        help="Verified eval decision: hold (register only), promote, or rollback",
+    ),
     roi: str = typer.Option("", "--roi", help="Path to ROI verdict JSON for the gate"),
     require_roi: bool = typer.Option(
         False,
@@ -2522,6 +2527,7 @@ def flywheel_nightly(
             summary_path=summary,
             gateway_url=gateway_url,
             traffic_share=traffic_share,
+            canary_verdict=canary_verdict,
             require_roi=require_roi,
             roi_path=roi,
         )
@@ -2535,6 +2541,7 @@ def flywheel_nightly(
     entry = result.get("round") or {}
     typer.echo(f"  pass_rate={entry.get('pass_rate')} dataset={result.get('dataset')}")
     canary = result.get("canary") or {}
+    typer.echo(f"  canary: action={canary.get('action', 'unknown')}")
     if not canary.get("registered"):
         typer.echo(f"  canary: not registered ({canary.get('reason')})")
     if entry.get("status") == "discarded":
