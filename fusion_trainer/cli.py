@@ -2022,6 +2022,18 @@ def datasets_from_rollouts(
         "of positive baselines, frozen BEFORE training — pin it into the "
         "GRPO round config; #117 CARE-PO)",
     ),
+    skill_id: str = typer.Option(
+        "",
+        "--skill-id",
+        help="Optional selector: keep only rollouts with this skill_id "
+        "(office outcomes schema v1, #185). Empty = no filter.",
+    ),
+    prompt_version: str = typer.Option(
+        "",
+        "--prompt-version",
+        help="Optional selector: keep only rollouts with this prompt_version "
+        "(office outcomes schema v1, #185). Empty = no filter.",
+    ),
 ):
     """Build RFT/GRPO datasets from a gateway rollout-tap sink (#86).
 
@@ -2055,6 +2067,8 @@ def datasets_from_rollouts(
             outcomes_path=Path(outcomes_file) if outcomes_file else None,
             failures_output_path=Path(failures_file) if failures_file else None,
             budgets_output_path=Path(budgets_file) if budgets_file else None,
+            skill_id=skill_id,
+            prompt_version=prompt_version,
         )
     except RolloutIngestError as exc:
         typer.echo(f"Error: {exc}", err=True)

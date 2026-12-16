@@ -257,6 +257,46 @@ def positive_rollouts(
     return positives
 
 
+def filter_by_skill_and_version(
+    records: list[dict[str, Any]],
+    skill_id: str = "",
+    prompt_version: str = "",
+) -> list[dict[str, Any]]:
+    """Selector filter (#185): subset records by skill_id and/or
+    prompt_version. Empty selector = no filter on that axis. Records with
+    a missing field never match a non-empty selector (deterministic).
+    """
+    if not skill_id and not prompt_version:
+        return records
+    kept = []
+    for rec in records:
+        if skill_id and rec.get("skill_id") != skill_id:
+            continue
+        if prompt_version and rec.get("prompt_version") != prompt_version:
+            continue
+        kept.append(rec)
+    logger.info(
+        "selector filter skill_id=%r prompt_version=%r: kept %d/%d rollouts",
+        skill_id,
+        prompt_version,
+        len(kept),
+        len(records),
+    )
+    return kept
+
+
+def skill_id_histogram(records: list[dict[str, Any]]) -> dict[str, int]:
+    """skill_id distribution for the manifest — verifies the office-domain
+    pool: multiple skills sharing one role kernel should aggregate into
+    ONE LoRA (anti-fragmentation, #185)."""
+    counts: dict[str, int] = {}
+    for rec in records:
+        sid = rec.get("skill_id")
+        if sid:
+            counts[sid] = counts.get(sid, 0) + 1
+    return counts
+
+
 def failure_rollouts(
     records: list[dict[str, Any]], max_score: float = 1.0
 ) -> list[dict[str, Any]]:
@@ -533,6 +573,14 @@ def rollouts_to_sft(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         sample: dict[str, Any] = {"messages": messages}
         if isinstance(rec.get("tools"), list):
             sample["tools"] = rec["tools"]
+        # Transparent pass-through of office outcomes schema v1 fields (#185)
+        # so a training cut can attribute each sample to its scenario/prompt
+        # generation without a rejoin. Absent fields stay absent (no schema
+        # break for older sinks).
+        if rec.get("skill_id"):
+            sample["skill_id"] = rec["skill_id"]
+        if rec.get("prompt_version"):
+            sample["prompt_version"] = rec["prompt_version"]
         samples.append(sample)
     if skipped:
         logger.warning(
@@ -601,6 +649,8 @@ def build_from_rollouts(
     outcomes_path: Path | None = None,
     failures_output_path: Path | None = None,
     budgets_output_path: Path | None = None,
+    skill_id: str = "",
+    prompt_version: str = "",
 ) -> dict[str, Any]:
     """Full ingestion: sink -> SFT dataset and/or GRPO prompt set + manifest.
 
@@ -616,6 +666,12 @@ def build_from_rollouts(
     failure-trajectory channel feeding the resynthesis stage; the
     manifest carries the weakness profile and the offline redundant
     tool-call rate.
+    `skill_id` / `prompt_version` (optional, #185) are selector filters
+    applied AFTER the outcome join and BEFORE any conversion; an empty
+    selector matches everything. The manifest carries the effective
+    selectors and the resulting skill_id histogram so a training cut can
+    target one scenario or one prompt generation while the broader pool
+    stays intact for the office-domain LoRA aggregation.
     """
     if (
         sft_output_path is None
@@ -633,6 +689,19 @@ def build_from_rollouts(
     if outcomes_path is not None:
         outcomes = load_outcome_sidecar(outcomes_path)
         records, joined = join_outcomes(records, outcomes)
+
+    # Selector filter (#185): applied after the outcome join so the
+    # skill_id / prompt_version carried by either the tap or the sidecar
+    # is already present. No-op when both selectors are empty.
+    if skill_id or prompt_version:
+        records = filter_by_skill_and_version(
+            records, skill_id=skill_id, prompt_version=prompt_version
+        )
+        if not records:
+            raise RolloutIngestError(
+                f"selector filter skill_id={skill_id!r} prompt_version={prompt_version!r} "
+                f"matched 0 rollouts in {sink_path} — nothing to train on"
+            )
 
     sft_samples: list[dict[str, Any]] = []
     if sft_output_path is not None:
@@ -714,6 +783,9 @@ def build_from_rollouts(
         "outcomes_path": str(outcomes_path) if outcomes_path else "",
         "outcomes_joined": joined,
         "min_score": min_score,
+        "skill_id_selector": skill_id,
+        "prompt_version_selector": prompt_version,
+        "skill_id_histogram": skill_id_histogram(records),
         "sft_path": str(sft_output_path) if sft_output_path else "",
         "sft_samples": len(sft_samples),
         "grpo_path": str(grpo_output_path) if grpo_output_path else "",
