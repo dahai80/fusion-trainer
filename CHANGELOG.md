@@ -7,12 +7,17 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc66
-updated: 2026-12-14
+version: 1.0.0rc67
+updated: 2026-12-16
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
+
+## v1.0.0rc67 (2026-12-16)
+
+- feat: rollout_ingest prompt_version / skill_id pass-through + selector filters (#185) — `ft datasets from-rollouts --skill-id X --prompt-version Y` targets one scenario or prompt generation; SFT samples carry the fields through; manifest records the effective selectors and skill_id histogram for the office-domain LoRA pool
+- PR #184 (office_rules reward plugin) + #187 (chunked-logprob GRPO kernel) merged in this window
 
 ## v1.0.0rc66 (2026-12-14)
 
