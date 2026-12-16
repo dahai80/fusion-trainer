@@ -497,4 +497,9 @@ register_reward_fn("efficiency_budget", reward_efficiency_budget)
 from .office_execute import office_execute_reward
 
 register_reward_fn("office_execute", office_execute_reward)
+# office#91/#92: deterministic rule scorer on office-api (:11492). Shared
+# scorer for bench eval + trainer reward — no per-task validator drift.
+from .office_rules import office_rules_reward
+
+register_reward_fn("office_rules", office_rules_reward)
 register_reward_fn("teacher_score", reward_teacher_score)
