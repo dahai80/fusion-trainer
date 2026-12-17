@@ -7,12 +7,16 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc67
+version: 1.0.0rc68
 updated: 2026-12-16
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
+
+## v1.0.0rc68 (2026-12-17)
+
+- feat: per-domain anchor check for adapter promotion gate (PR #189) — `category_anchor_check()` vetoes promotion when a candidate regresses any task domain beyond `anchor_tol` (asymmetric `loss_weight` penalty, SAGE/Onus-inspired); wired into `gate_promotion()` as optional post-Wilson/ROI veto, backward-compatible (defaults `None`)
 
 ## v1.0.0rc67 (2026-12-16)
 
