@@ -371,3 +371,93 @@ def test_record_round_underpowered_min_n(tmp_path):
     )
     assert e2["gate_mode"] == "wilson"
     assert e2["status"] == "promoted"
+
+
+def test_category_anchor_check_no_violations():
+    from fusion_trainer.promotion import category_anchor_check
+
+    anchors = {"office": 0.80, "coding": 0.75}
+    candidate = {"office": 0.85, "coding": 0.78}
+    result = category_anchor_check(anchors, candidate, anchor_tol=0.05)
+    assert result["passed"] is True
+    assert result["violations"] == []
+
+
+def test_category_anchor_check_detects_regression():
+    from fusion_trainer.promotion import category_anchor_check
+
+    anchors = {"office": 0.80, "coding": 0.75}
+    candidate = {"office": 0.70, "coding": 0.80}
+    result = category_anchor_check(anchors, candidate, anchor_tol=0.05)
+    assert result["passed"] is False
+    assert "office" in result["violations"]
+
+
+def test_category_anchor_check_within_tolerance():
+    from fusion_trainer.promotion import category_anchor_check
+
+    anchors = {"office": 0.80}
+    candidate = {"office": 0.77}
+    result = category_anchor_check(anchors, candidate, anchor_tol=0.05)
+    assert result["passed"] is True
+
+
+def test_category_anchor_check_severity():
+    from fusion_trainer.promotion import category_anchor_check
+
+    anchors = {"office": 0.80, "coding": 0.75}
+    candidate = {"office": 0.60, "coding": 0.80}
+    result = category_anchor_check(anchors, candidate, anchor_tol=0.05)
+    assert result["severity"] > 0.0
+    assert result["total_loss"] > 0.0
+
+
+def test_category_anchor_check_skips_unknown_domains():
+    from fusion_trainer.promotion import category_anchor_check
+
+    anchors = {"office": 0.80}
+    candidate = {"office": 0.85, "unknown_domain": 0.1}
+    result = category_anchor_check(anchors, candidate, anchor_tol=0.05)
+    assert result["passed"] is True
+
+
+def test_gate_promotion_with_anchor_veto():
+    from fusion_trainer.promotion import gate_promotion
+
+    candidate = {"passed": 50, "total": 50}
+    incumbent = {"passed": 30, "total": 50}
+    anchor_levels = {"office": 0.80}
+    candidate_by_domain = {"office": 0.60}
+    result = gate_promotion(
+        candidate, incumbent,
+        anchor_levels=anchor_levels,
+        candidate_by_domain=candidate_by_domain,
+        anchor_tol=0.05,
+    )
+    assert result["promoted"] is False
+    assert "anchor" in result["reason"].lower()
+
+
+def test_gate_promotion_anchor_passes():
+    from fusion_trainer.promotion import gate_promotion
+
+    candidate = {"passed": 50, "total": 50}
+    incumbent = {"passed": 30, "total": 50}
+    anchor_levels = {"office": 0.80}
+    candidate_by_domain = {"office": 0.85}
+    result = gate_promotion(
+        candidate, incumbent,
+        anchor_levels=anchor_levels,
+        candidate_by_domain=candidate_by_domain,
+        anchor_tol=0.05,
+    )
+    assert result["promoted"] is True
+
+
+def test_gate_promotion_no_anchor_backward_compatible():
+    from fusion_trainer.promotion import gate_promotion
+
+    candidate = {"passed": 50, "total": 50}
+    incumbent = {"passed": 30, "total": 50}
+    result = gate_promotion(candidate, incumbent)
+    assert result["promoted"] is True
