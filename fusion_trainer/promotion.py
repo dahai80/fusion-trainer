@@ -119,6 +119,53 @@ def _counts(rec: dict[str, Any]) -> tuple[int, int]:
     return int(rec.get("passed") or 0), int(rec.get("total") or 0)
 
 
+def category_anchor_check(
+    anchor_levels: dict[str, float],
+    candidate_by_domain: dict[str, float],
+    anchor_tol: float = 0.05,
+    loss_weight: float = 1.0,
+) -> dict[str, Any]:
+    """Check per-domain candidate scores against incumbent anchor levels.
+
+    anchor_levels: domain -> incumbent mean score.
+    candidate_by_domain: domain -> candidate mean score.
+    anchor_tol: allowed regression tolerance per domain.
+    loss_weight: asymmetric penalty multiplier for total severity.
+
+    Returns dict with passed, violations, severity, total_loss, max_loss.
+    """
+    violations: list[str] = []
+    total_loss = 0.0
+    max_loss = 0.0
+    for domain, anchor in anchor_levels.items():
+        cand_score = candidate_by_domain.get(domain)
+        if cand_score is None:
+            continue
+        deficit = anchor - anchor_tol - cand_score
+        if deficit > 0:
+            violations.append(domain)
+            total_loss += deficit
+            max_loss = max(max_loss, deficit)
+    severity = total_loss * loss_weight
+    passed = len(violations) == 0
+    if not passed:
+        logger.warning(
+            "anchor check FAILED: domains=%s severity=%.4f total_loss=%.4f",
+            violations,
+            severity,
+            total_loss,
+        )
+    else:
+        logger.info("anchor check passed: no domain violations")
+    return {
+        "passed": passed,
+        "violations": violations,
+        "severity": severity,
+        "total_loss": total_loss,
+        "max_loss": max_loss,
+    }
+
+
 def gate_promotion(
     candidate: dict[str, Any],
     incumbent: dict[str, Any] | None,
@@ -126,6 +173,10 @@ def gate_promotion(
     min_n: int | None = None,
     z: float = WILSON_Z,
     roi: dict[str, Any] | None = None,
+    anchor_levels: dict[str, float] | None = None,
+    candidate_by_domain: dict[str, float] | None = None,
+    anchor_tol: float = 0.05,
+    anchor_loss_weight: float = 1.0,
 ) -> dict[str, Any]:
     """Decide promotion from counts via Wilson CI non-overlap (#134).
 
@@ -239,9 +290,6 @@ def gate_promotion(
             )
             return decision
     if ci_non_overlap(cand_ci, inc_ci):
-        # RFC-012 3a (#170): the ROI verdict is an additional veto applied
-        # AFTER the statistical gate — an INCONCLUSIVE/REJECT ROI blocks
-        # promotion even when the Wilson gate alone would pass.
         veto = roi_veto(roi)
         if veto is not None:
             decision["roi_veto"] = veto
@@ -255,6 +303,24 @@ def gate_promotion(
                 veto["verdict"],
             )
             return decision
+        if anchor_levels and candidate_by_domain:
+            anchor_result = category_anchor_check(
+                anchor_levels, candidate_by_domain,
+                anchor_tol=anchor_tol, loss_weight=anchor_loss_weight,
+            )
+            decision["anchor_check"] = anchor_result
+            if not anchor_result["passed"]:
+                decision["reason"] = (
+                    f"statistical gate passed but anchor violations: "
+                    f"{anchor_result['violations']} "
+                    f"(severity={anchor_result['severity']:.4f})"
+                )
+                logger.warning(
+                    "gate DISCARDED: anchor violations %s severity=%.4f",
+                    anchor_result["violations"],
+                    anchor_result["severity"],
+                )
+                return decision
         decision["promoted"] = True
         decision["reason"] = (
             f"candidate CI {decision['candidate_ci']} strictly above "
