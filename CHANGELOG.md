@@ -7,12 +7,16 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc69
-updated: 2026-12-16
+version: 1.0.0rc70
+updated: 2026-12-18
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
+
+## v1.0.0rc70 (2026-12-18)
+
+- feat: continuous-score promotion gate (PR #194) — `gate_promotion_continuous()` uses a paired sign-flip permutation test on incumbent vs candidate scores (more powerful than Wilson CI on proportions for continuous scores); same underpowered/anchor-veto semantics as the binary gate
 
 ## v1.0.0rc69 (2026-12-17)
 
