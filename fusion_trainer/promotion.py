@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import random
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -396,3 +397,112 @@ def load_floor_band(path: Path) -> dict[str, Any]:
         if key not in data:
             raise ValueError(f"floor band {path} missing {key!r}")
     return data
+
+
+def _permutation_p(
+    inc_scores: list[float],
+    cand_scores: list[float],
+    seed: int = 0,
+    n_perms: int = 10000,
+) -> float:
+    """Two-sided paired sign-flip permutation test on score differences."""
+    n = min(len(inc_scores), len(cand_scores))
+    if n < 2:
+        return 1.0
+    diffs = [cand_scores[i] - inc_scores[i] for i in range(n)]
+    observed = abs(sum(diffs) / n)
+    if observed == 0.0:
+        return 1.0
+    rng = random.Random(seed)
+    count = 0
+    for _ in range(n_perms):
+        perm_mean = abs(sum(d * rng.choice([-1, 1]) for d in diffs) / n)
+        if perm_mean >= observed:
+            count += 1
+    return (count + 1) / (n_perms + 1)
+
+
+def gate_promotion_continuous(
+    incumbent_scores: list[float],
+    candidate_scores: list[float],
+    alpha: float = 0.05,
+    seed: int = 0,
+    min_n: int = 4,
+    anchor_levels: dict[str, float] | None = None,
+    candidate_by_domain: dict[str, float] | None = None,
+    anchor_tol: float = 0.05,
+    anchor_loss_weight: float = 1.0,
+) -> dict[str, Any]:
+    """Promotion gate for continuous scores via paired permutation test.
+
+    When adapter evaluation produces continuous scores (reward mean, task
+    completion quality) rather than binary pass/fail, a permutation test
+    is more powerful than Wilson CI on proportions.
+
+    Same anchor veto as gate_promotion: after the statistical gate passes,
+    per-domain anchor checks verify no domain regresses.
+
+    Returns decision dict compatible with gate_promotion.
+    """
+    n = min(len(incumbent_scores), len(candidate_scores))
+    decision: dict[str, Any] = {
+        "gate_mode": "permutation",
+        "promoted": False,
+        "reason": "",
+        "n": n,
+    }
+    if n < min_n:
+        decision["gate_mode"] = "underpowered"
+        decision["min_n"] = min_n
+        decision["reason"] = (
+            f"n={n} below minimum {min_n} for continuous gate — underpowered"
+        )
+        logger.warning("continuous gate DISCARDED: n=%d < min_n=%d", n, min_n)
+        return decision
+
+    inc_mean = sum(incumbent_scores[:n]) / n
+    cand_mean = sum(candidate_scores[:n]) / n
+    delta = cand_mean - inc_mean
+    p = _permutation_p(incumbent_scores, candidate_scores, seed=seed)
+    decision["delta"] = round(delta, 6)
+    decision["p"] = round(p, 6)
+    decision["incumbent_mean"] = round(inc_mean, 6)
+    decision["candidate_mean"] = round(cand_mean, 6)
+
+    if p >= alpha:
+        decision["reason"] = f"p={p:.6f} >= alpha={alpha} — not significant"
+        logger.warning("continuous gate DISCARDED: p=%.6f >= alpha=%.3f", p, alpha)
+        return decision
+
+    if delta <= 0:
+        decision["reason"] = f"significant but delta={delta:.4f} <= 0 — regression"
+        logger.warning("continuous gate DISCARDED: delta=%.4f <= 0", delta)
+        return decision
+
+    if anchor_levels and candidate_by_domain:
+        anchor_result = category_anchor_check(
+            anchor_levels, candidate_by_domain,
+            anchor_tol=anchor_tol, loss_weight=anchor_loss_weight,
+        )
+        decision["anchor_check"] = anchor_result
+        if not anchor_result["passed"]:
+            decision["reason"] = (
+                f"permutation gate passed (delta={delta:.4f}, p={p:.6f}) "
+                f"but anchor violations: {anchor_result['violations']}"
+            )
+            logger.warning(
+                "continuous gate DISCARDED: anchor violations %s",
+                anchor_result["violations"],
+            )
+            return decision
+
+    decision["promoted"] = True
+    decision["reason"] = (
+        f"candidate mean {cand_mean:.4f} > incumbent {inc_mean:.4f} "
+        f"(delta={delta:.4f}, p={p:.6f} < alpha={alpha})"
+    )
+    logger.info(
+        "continuous gate PROMOTED: delta=%.4f p=%.6f < alpha=%.3f",
+        delta, p, alpha,
+    )
+    return decision
