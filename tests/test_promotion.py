@@ -461,3 +461,58 @@ def test_gate_promotion_no_anchor_backward_compatible():
     incumbent = {"passed": 30, "total": 50}
     result = gate_promotion(candidate, incumbent)
     assert result["promoted"] is True
+
+
+def test_gate_promotion_continuous_scores_keep():
+    from fusion_trainer.promotion import gate_promotion_continuous
+
+    inc_scores = [0.60, 0.62, 0.58, 0.61, 0.59, 0.63, 0.57, 0.60]
+    cand_scores = [0.85, 0.87, 0.83, 0.86, 0.84, 0.88, 0.82, 0.85]
+    result = gate_promotion_continuous(inc_scores, cand_scores, alpha=0.05, seed=42)
+    assert result["promoted"] is True
+    assert result["gate_mode"] == "permutation"
+
+
+def test_gate_promotion_continuous_scores_no_improvement():
+    from fusion_trainer.promotion import gate_promotion_continuous
+
+    inc_scores = [0.60, 0.62, 0.58, 0.61, 0.59, 0.63, 0.57, 0.60]
+    cand_scores = [0.61, 0.61, 0.59, 0.60, 0.60, 0.62, 0.58, 0.61]
+    result = gate_promotion_continuous(inc_scores, cand_scores, alpha=0.05, seed=42)
+    assert result["promoted"] is False
+
+
+def test_gate_promotion_continuous_scores_regression():
+    from fusion_trainer.promotion import gate_promotion_continuous
+
+    inc_scores = [0.80, 0.82, 0.78, 0.81, 0.79, 0.83, 0.77, 0.80]
+    cand_scores = [0.50, 0.52, 0.48, 0.51, 0.49, 0.53, 0.47, 0.50]
+    result = gate_promotion_continuous(inc_scores, cand_scores, alpha=0.05, seed=42)
+    assert result["promoted"] is False
+
+
+def test_gate_promotion_continuous_with_anchor_veto():
+    from fusion_trainer.promotion import gate_promotion_continuous
+
+    inc_scores = [0.60, 0.62, 0.58, 0.61, 0.59, 0.63, 0.57, 0.60]
+    cand_scores = [0.85, 0.87, 0.83, 0.86, 0.84, 0.88, 0.82, 0.85]
+    anchor_levels = {"office": 0.80}
+    candidate_by_domain = {"office": 0.60}
+    result = gate_promotion_continuous(
+        inc_scores, cand_scores, alpha=0.05, seed=42,
+        anchor_levels=anchor_levels,
+        candidate_by_domain=candidate_by_domain,
+        anchor_tol=0.05,
+    )
+    assert result["promoted"] is False
+    assert "anchor" in result["reason"].lower()
+
+
+def test_gate_promotion_continuous_underpowered():
+    from fusion_trainer.promotion import gate_promotion_continuous
+
+    inc_scores = [0.60]
+    cand_scores = [0.90]
+    result = gate_promotion_continuous(inc_scores, cand_scores, alpha=0.05, seed=42)
+    assert result["promoted"] is False
+    assert "underpowered" in result["gate_mode"]
