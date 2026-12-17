@@ -7,12 +7,16 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc68
+version: 1.0.0rc69
 updated: 2026-12-16
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
+
+## v1.0.0rc69 (2026-12-17)
+
+- feat: GRPO reward quality gate (PR #191) — `reward_quality_gate()` runs a two-sided sign-flip permutation test on per-prompt top/bottom-half reward pairs; p >= alpha means the reward signal is noise and top-k selection would amplify it (Onus 2612.21080 winner's curse); `select_top_k_gated()` returns an empty selection when the gate fails so the training iteration is skipped
 
 ## v1.0.0rc68 (2026-12-17)
 
