@@ -43,6 +43,7 @@ import difflib
 import json
 import logging
 import math
+import random
 import time
 import uuid
 from pathlib import Path
@@ -881,3 +882,118 @@ class GRPOTrainer:
             "adapter_name": adapter_name,
             "job_id": job_id,
         }
+
+
+def _permutation_pvalue(
+    top_rewards: list[float],
+    bottom_rewards: list[float],
+    seed: int = 0,
+    n_perms: int = 10000,
+) -> float:
+    """Two-sided paired sign-flip permutation test.
+
+    Tests H0: top and bottom rewards come from the same distribution.
+    Pooling pairs across prompts increases power with small per-prompt n.
+    """
+    n = min(len(top_rewards), len(bottom_rewards))
+    if n < 2:
+        return 1.0
+    diffs = [top_rewards[i] - bottom_rewards[i] for i in range(n)]
+    observed = abs(sum(diffs) / n)
+    if observed == 0.0:
+        return 1.0
+    rng = random.Random(seed)
+    count = 0
+    for _ in range(n_perms):
+        perm_mean = abs(sum(d * rng.choice([-1, 1]) for d in diffs) / n)
+        if perm_mean >= observed:
+            count += 1
+    return (count + 1) / (n_perms + 1)
+
+
+def reward_quality_gate(
+    samples: list[dict[str, Any]],
+    alpha: float = 0.05,
+    seed: int = 0,
+    n_perms: int = 10000,
+) -> dict[str, Any]:
+    """Check whether GRPO reward signal has statistical significance.
+
+    Pairs top-half vs bottom-half rewards per prompt, then pools all
+    pairs into a single sign-flip permutation test. Pooling across
+    prompts gives the test power even when per-prompt n is small.
+
+    If p >= alpha the reward signal is indistinguishable from noise;
+    training on top-k selection would amplify noise (Onus 2612.21080).
+
+    Returns dict with usable (bool), p (float), reason (str).
+    """
+    if len(samples) < 4:
+        return {
+            "usable": False,
+            "p": 1.0,
+            "reason": "insufficient samples for reward quality gate (need >= 4)",
+        }
+    by_prompt: dict[str, list[float]] = {}
+    for s in samples:
+        p = s.get("prompt", "")
+        by_prompt.setdefault(p, []).append(s["reward"])
+
+    all_top: list[float] = []
+    all_bottom: list[float] = []
+    for rewards in by_prompt.values():
+        if len(rewards) < 2:
+            continue
+        sorted_r = sorted(rewards)
+        mid = len(sorted_r) // 2
+        all_bottom.extend(sorted_r[:mid])
+        all_top.extend(sorted_r[mid:])
+
+    if len(all_top) < 2:
+        return {
+            "usable": False,
+            "p": 1.0,
+            "reason": "insufficient paired samples for quality gate",
+        }
+
+    p = _permutation_pvalue(all_top, all_bottom, seed=seed, n_perms=n_perms)
+    usable = p < alpha
+    result = {
+        "usable": usable,
+        "p": p,
+        "n_pairs": len(all_top),
+        "reason": (
+            f"p={p:.6f} < alpha={alpha}"
+            if usable
+            else f"reward signal is noise: p={p:.6f} >= alpha={alpha}"
+        ),
+    }
+    if not usable:
+        logger.warning(
+            "reward quality gate FAILED: p=%.6f >= alpha=%.3f — "
+            "training on this reward signal would amplify noise",
+            p,
+            alpha,
+        )
+    else:
+        logger.info("reward quality gate passed: p=%.6f < alpha=%.3f", p, alpha)
+    return result
+
+
+def select_top_k_gated(
+    samples: list[dict[str, Any]],
+    top_k: int,
+    alpha: float = 0.05,
+    seed: int = 0,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Top-k selection with reward quality gate (P3).
+
+    Runs reward_quality_gate first; if the reward signal is noise,
+    returns empty list (skip training iteration). Otherwise delegates
+    to GRPOTrainer._select_top_k.
+    """
+    gate = reward_quality_gate(samples, alpha=alpha, seed=seed)
+    if not gate["usable"]:
+        return [], gate
+    kept = GRPOTrainer._select_top_k(samples, top_k)
+    return kept, gate

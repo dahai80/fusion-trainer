@@ -1260,3 +1260,69 @@ class TestRewardCapture:
         GRPOTrainer._ingest_grpo_progress(dummy_self, {}, events, exp, traj)
         assert traj == [0.1, 0.3]
         assert len(exp.calls) == 2
+
+
+class TestRewardQualityGate:
+    """P3: GRPO reward quality gate — skip training when reward signal is noise."""
+
+    def test_reward_quality_gate_passes_significant(self):
+        from fusion_trainer.rlsl.grpo import reward_quality_gate
+
+        samples = []
+        for i in range(8):
+            samples.append(
+                {"prompt": f"p{i}", "reward": 0.1 + i * 0.01, "advantage": -1.0}
+            )
+            samples.append(
+                {"prompt": f"p{i}", "reward": 0.9 - i * 0.01, "advantage": 1.0}
+            )
+        result = reward_quality_gate(samples, alpha=0.05, seed=42)
+        assert result["usable"] is True
+        assert result["p"] < 0.05
+
+    def test_reward_quality_gate_blocks_noise(self):
+        from fusion_trainer.rlsl.grpo import reward_quality_gate
+
+        samples = [
+            {"prompt": "p", "reward": 0.50, "advantage": 0.01},
+            {"prompt": "p", "reward": 0.51, "advantage": -0.01},
+            {"prompt": "p", "reward": 0.49, "advantage": 0.005},
+            {"prompt": "p", "reward": 0.50, "advantage": -0.005},
+        ]
+        result = reward_quality_gate(samples, alpha=0.05, seed=42)
+        assert result["usable"] is False
+
+    def test_reward_quality_gate_too_few_samples(self):
+        from fusion_trainer.rlsl.grpo import reward_quality_gate
+
+        samples = [{"prompt": "p", "reward": 0.5, "advantage": 0.0}]
+        result = reward_quality_gate(samples, alpha=0.05, seed=42)
+        assert result["usable"] is False
+        assert "insufficient" in result["reason"].lower()
+
+    def test_reward_quality_gate_multi_prompt(self):
+        from fusion_trainer.rlsl.grpo import reward_quality_gate
+
+        samples = []
+        for i in range(8):
+            samples.append(
+                {"prompt": f"p{i}", "reward": 0.1 + i * 0.01, "advantage": -1.0}
+            )
+            samples.append(
+                {"prompt": f"p{i}", "reward": 0.9 - i * 0.01, "advantage": 1.0}
+            )
+        result = reward_quality_gate(samples, alpha=0.05, seed=42)
+        assert result["usable"] is True
+
+    def test_select_top_k_with_quality_gate(self):
+        from fusion_trainer.rlsl.grpo import select_top_k_gated
+
+        samples = [
+            {"prompt": "p", "reward": 0.50, "advantage": 0.01, "completion": "a"},
+            {"prompt": "p", "reward": 0.51, "advantage": -0.01, "completion": "b"},
+            {"prompt": "p", "reward": 0.49, "advantage": 0.005, "completion": "c"},
+            {"prompt": "p", "reward": 0.50, "advantage": -0.005, "completion": "d"},
+        ]
+        kept, gate_result = select_top_k_gated(samples, 2, alpha=0.05, seed=42)
+        assert gate_result["usable"] is False
+        assert kept == []
