@@ -203,3 +203,102 @@ class TestDistillCLI:
         r = CliRunner().invoke(app, ["distill", "--help"])
         assert r.exit_code == 0
         assert "on-policy distillation" in r.output.lower()
+        assert "--lora-target-modules" in r.output
+        assert "--config" in r.output
+
+    def _invoke(self, monkeypatch, tmp_path, extra_args):
+        import json
+
+        from typer.testing import CliRunner
+
+        import fusion_trainer.distill as d
+        from fusion_trainer.cli import app
+
+        captured = {}
+
+        class _FakeDistiller:
+            def __init__(self, tc):
+                captured["tc"] = tc
+
+            def train(self, prompts):
+                return {"status": "completed", "iterations": 1}
+
+        monkeypatch.setattr(d, "OnPolicyDistiller", _FakeDistiller)
+        prompts = tmp_path / "prompts.jsonl"
+        prompts.write_text(json.dumps({"prompt": "p1"}) + "\n")
+        args = [
+            "distill",
+            "--prompts",
+            str(prompts),
+            "--student",
+            "student-x",
+            "--teacher",
+            "teacher-x",
+            "--output-dir",
+            str(tmp_path / "out"),
+            *extra_args,
+        ]
+        r = CliRunner().invoke(app, args)
+        assert r.exit_code == 0, r.output
+        return captured["tc"]
+
+    def test_lora_target_modules_flag(self, monkeypatch, tmp_path):
+        # #199: explicit flag reaches SFTConfig; all-layer incl. MoE experts.
+        tc = self._invoke(
+            monkeypatch,
+            tmp_path,
+            [
+                "--lora-target-modules",
+                "q_proj,v_proj,gate_proj,up_proj,down_proj,experts",
+            ],
+        )
+        assert tc.sft.lora_target_modules == [
+            "q_proj",
+            "v_proj",
+            "gate_proj",
+            "up_proj",
+            "down_proj",
+            "experts",
+        ]
+
+    def test_default_targets_unchanged(self, monkeypatch, tmp_path):
+        tc = self._invoke(monkeypatch, tmp_path, [])
+        assert tc.sft.lora_target_modules == ["q_proj", "v_proj", "k_proj", "o_proj"]
+
+    def test_config_yaml_extras_and_flag_precedence(self, monkeypatch, tmp_path):
+        # #199: YAML fills extras; explicit flag beats YAML module list.
+        yaml_path = tmp_path / "distill.yaml"
+        yaml_path.write_text(
+            "sft:\n"
+            "  lora_target_modules: [q_proj, v_proj]\n"
+            "  lora_dropout: 0.1\n"
+            "  weight_decay: 0.05\n"
+            "  max_grad_norm: 0.5\n"
+        )
+        tc = self._invoke(
+            monkeypatch,
+            tmp_path,
+            [
+                "--config",
+                str(yaml_path),
+                "--lora-target-modules",
+                "q_proj,gate_proj,down_proj",
+            ],
+        )
+        assert tc.sft.lora_target_modules == ["q_proj", "gate_proj", "down_proj"]
+        assert tc.sft.lora_dropout == 0.1
+        assert tc.sft.weight_decay == 0.05
+        assert tc.sft.max_grad_norm == 0.5
+
+    def test_config_yaml_only(self, monkeypatch, tmp_path):
+        yaml_path = tmp_path / "distill.yaml"
+        yaml_path.write_text(
+            "sft:\n  lora_target_modules: [q_proj, gate_proj, up_proj, down_proj]\n"
+        )
+        tc = self._invoke(monkeypatch, tmp_path, ["--config", str(yaml_path)])
+        assert tc.sft.lora_target_modules == [
+            "q_proj",
+            "gate_proj",
+            "up_proj",
+            "down_proj",
+        ]

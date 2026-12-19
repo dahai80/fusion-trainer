@@ -335,6 +335,66 @@ class TestRunTraining:
             result = trainer._run_training(train_loader, val_data)
             assert result["status"] == "completed"
 
+    def test_run_training_default_targets_unsent(self, monkeypatch, tmp_path):
+        # #199: default attention set keeps legacy payload (engine-side default).
+        cfg = _make_config(method="lora", cache_path=str(tmp_path), num_epochs=1)
+        trainer = SFTTrainer(cfg)
+        calls = _patch_mlx_client(monkeypatch, tmp_path=tmp_path)
+        result = trainer._run_training(
+            [{"input": f"Q{i}", "output": f"A{i}"} for i in range(4)], []
+        )
+        assert result["status"] == "completed"
+        assert "lora_target_modules" not in calls[0]["config"]
+        assert "weight_decay" not in calls[0]["config"]
+        assert "max_grad_norm" not in calls[0]["config"]
+
+    def test_run_training_all_layer_targets_wired(self, monkeypatch, tmp_path):
+        # #199: non-default module set must reach fusion-mlx (#746), not be
+        # warn-dropped; weight_decay/max_grad_norm likewise.
+        targets = [
+            "q_proj",
+            "k_proj",
+            "v_proj",
+            "o_proj",
+            "gate_proj",
+            "up_proj",
+            "down_proj",
+            "experts",
+        ]
+        cfg = _make_config(
+            method="lora",
+            cache_path=str(tmp_path),
+            num_epochs=1,
+            lora_target_modules=targets,
+            weight_decay=0.05,
+            max_grad_norm=0.5,
+        )
+        trainer = SFTTrainer(cfg)
+        calls = _patch_mlx_client(monkeypatch, tmp_path=tmp_path)
+        result = trainer._run_training(
+            [{"input": f"Q{i}", "output": f"A{i}"} for i in range(4)], []
+        )
+        assert result["status"] == "completed"
+        assert calls[0]["config"]["lora_target_modules"] == targets
+        assert calls[0]["config"]["weight_decay"] == 0.05
+        assert calls[0]["config"]["max_grad_norm"] == 0.5
+
+    def test_run_training_full_method_strips_targets(self, monkeypatch, tmp_path):
+        # #199: full fine-tune sends no LoRA fields incl. target modules.
+        cfg = _make_config(
+            method="full",
+            cache_path=str(tmp_path),
+            num_epochs=1,
+            lora_target_modules=["gate_proj", "up_proj"],
+        )
+        trainer = SFTTrainer(cfg)
+        calls = _patch_mlx_client(monkeypatch, tmp_path=tmp_path)
+        result = trainer._run_training(
+            [{"input": f"Q{i}", "output": f"A{i}"} for i in range(4)], []
+        )
+        assert result["status"] == "completed"
+        assert "lora_target_modules" not in calls[0]["config"]
+
     def test_run_training_early_stop(self, monkeypatch):
         with tempfile.TemporaryDirectory() as tmpdir:
             cfg = _make_config(

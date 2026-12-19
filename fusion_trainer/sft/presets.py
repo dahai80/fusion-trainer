@@ -130,6 +130,39 @@ SFT_PRESETS: dict[str, dict] = {
         "use_mxfp8": False,
         "memory_estimate_gb": 20,
     },
+    "sft_all_linear_lora": {
+        "description": "All-layer LoRA (attention + MLP projections) per LoRA "
+        "Without Regret — matches full fine-tuning on post-training data. "
+        "On MoE students also pass expert module names (e.g. experts, "
+        "shared_expert) via --lora-target-modules or YAML so routed/shared "
+        "experts are adapted too; per-expert rank total_rank / "
+        "num_active_routed_experts preserves compute parity (#199).",
+        "model_type": "lm",
+        "method": "lora",
+        "lora_rank": 16,
+        "lora_alpha": 32.0,
+        "lora_dropout": 0.05,
+        "lora_target_modules": [
+            "q_proj",
+            "v_proj",
+            "k_proj",
+            "o_proj",
+            "gate_proj",
+            "up_proj",
+            "down_proj",
+        ],
+        "batch_size": 1,
+        "gradient_accumulation_steps": 4,
+        "learning_rate": 2e-5,
+        "lr_scheduler": "cosine",
+        "warmup_steps": 100,
+        "num_epochs": 3,
+        "max_seq_length": 4096,
+        "weight_decay": 0.01,
+        "max_grad_norm": 1.0,
+        "use_mxfp8": False,
+        "memory_estimate_gb": 20,
+    },
     "sft_finance_7b_lora": {
         "description": "LoRA fine-tuning for financial domain models",
         "model_type": "lm",

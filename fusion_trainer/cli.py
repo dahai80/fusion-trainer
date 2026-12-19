@@ -109,6 +109,15 @@ def sft(
         "-r",
         help="LoRA rank",
     ),
+    lora_target_modules: str = typer.Option(
+        "",
+        "--lora-target-modules",
+        help="Comma-separated LoRA target modules, e.g. "
+        "q_proj,k_proj,v_proj,o_proj,gate_proj,up_proj,down_proj. "
+        "Default (empty) = attention-only q/v/k/o. All-layer LoRA incl. MLP/MoE "
+        "experts matches full fine-tuning on post-training data "
+        "(LoRA Without Regret; fusion-mlx#746). Flag > preset > YAML.",
+    ),
     batch_size: int = typer.Option(
         1,
         "--batch-size",
@@ -267,6 +276,16 @@ def sft(
     lora_rank = int(
         _resolve(src, "lora_rank", lora_rank, preset_vals, yaml_vals, default=16)
     )
+    # #199: comma-separated CLI flag parsed here; preset/YAML list form still
+    # flows through _apply_extras below (flag wins by leaving the key out of
+    # the extras inputs when set on the command line).
+    if lora_target_modules.strip():
+        modules = [m.strip() for m in lora_target_modules.split(",") if m.strip()]
+        if not modules:
+            raise typer.BadParameter("--lora-target-modules parsed to an empty list")
+        sft_flag_targets: list[str] | None = modules
+    else:
+        sft_flag_targets = None
     batch_size = int(
         _resolve(src, "batch_size", batch_size, preset_vals, yaml_vals, default=1)
     )
@@ -345,7 +364,16 @@ def sft(
         ),
     )
     # Non-CLI-exposed fields: preset > YAML > dataclass default.
+    # #199: an explicit --lora-target-modules flag outranks preset/YAML.
+    if sft_flag_targets is not None:
+        preset_vals = {
+            k: v for k, v in preset_vals.items() if k != "lora_target_modules"
+        }
+        yaml_vals = {k: v for k, v in yaml_vals.items() if k != "lora_target_modules"}
     _apply_extras(sft_cfg, preset_vals, yaml_vals)
+    if sft_flag_targets is not None:
+        sft_cfg.lora_target_modules = sft_flag_targets
+        log.info("LoRA target modules from CLI flag: %s", sft_flag_targets)
 
     # #65: checkpoint-aware restart. Point init_adapter_path at the
     # fusion-mlx adapter dir; SFTTrainer._resolve_resume stages the newest
@@ -1767,6 +1795,22 @@ def distill(
         "--lora-rank",
         help="LoRA rank (Tinker reference for distillation: 128)",
     ),
+    lora_target_modules: str = typer.Option(
+        "",
+        "--lora-target-modules",
+        help="Comma-separated LoRA target modules for the distillation SFT stage, "
+        "e.g. q_proj,k_proj,v_proj,o_proj,gate_proj,up_proj,down_proj. "
+        "Default (empty) = attention-only q/v/k/o. All-layer LoRA incl. MLP/MoE "
+        "experts matches full fine-tuning on post-training data "
+        "(LoRA Without Regret; issue #199, fusion-mlx#746).",
+    ),
+    config: str = typer.Option(
+        "",
+        "--config",
+        help="Optional YAML config; the sft section fills non-flag fields "
+        "(lora_target_modules, lora_dropout, weight_decay, max_grad_norm, ...) "
+        "via the same extras path as ft train. Explicit flags win over YAML.",
+    ),
     run_name: str = typer.Option(
         "distill_onpolicy",
         "--run-name",
@@ -1803,16 +1847,29 @@ def distill(
     if not prompt_list:
         raise typer.BadParameter(f"no prompts loaded from {prompts}")
     out = output_dir or f"runtime_cache/{run_name}"
+    sft_cfg = SFTConfig(
+        model=student,
+        method="lora",
+        lora_rank=lora_rank,
+        lora_alpha=float(lora_rank * 2),
+        gradient_checkpointing=True,
+        output_dir=str(Path(out).resolve()),
+    )
+    # #199: YAML extras (same helper as ft train) + explicit flag wins.
+    yaml_vals = _load_yaml_config(config, section="sft")
+    if lora_target_modules.strip():
+        modules = [m.strip() for m in lora_target_modules.split(",") if m.strip()]
+        if not modules:
+            raise typer.BadParameter("--lora-target-modules parsed to an empty list")
+        yaml_vals = {k: v for k, v in yaml_vals.items() if k != "lora_target_modules"}
+        sft_cfg.lora_target_modules = modules
+        logging.getLogger(__name__).info(
+            "Distill LoRA target modules from CLI flag: %s", modules
+        )
+    _apply_extras(sft_cfg, {}, yaml_vals)
     tc = TrainerConfig(
         dataset=DatasetConfig(path=str(Path(prompts).resolve())),
-        sft=SFTConfig(
-            model=student,
-            method="lora",
-            lora_rank=lora_rank,
-            lora_alpha=float(lora_rank * 2),
-            gradient_checkpointing=True,
-            output_dir=str(Path(out).resolve()),
-        ),
+        sft=sft_cfg,
         rlsl=RLSLConfig(
             method="grpo",
             grpo_backend="rft",
