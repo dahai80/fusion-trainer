@@ -347,6 +347,9 @@ class MLXFineTuneClient:
             return result
         raise MLXFineTuneError("health returned non-dict")
 
+    def list_models(self) -> dict[str, Any]:
+        return self.health()
+
     def list_finetunable_models(self) -> list[dict[str, Any]]:
         # A8 note: read probe — fail fast (one attempt), no retried backoff.
         result = self._request(

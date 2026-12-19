@@ -166,6 +166,9 @@ class GRPOTrainer:
         parent_adapter_path = self.rlsl_cfg.init_adapter_path
         reward_gates: list[dict[str, Any]] = []
         iteration_adapters: list[dict[str, Any]] = []
+        sample_counts: list[int] = []
+        expected_sample_counts: list[int] = []
+        rollout_failures: list[int] = []
         # T7 (capability plan): reward-hacking detectors over the scored batches.
         from ..hacking_monitor import HackingMonitor
 
@@ -188,6 +191,9 @@ class GRPOTrainer:
                 logger.error("GRPO iter %d sampling failed: %s", it, exc)
                 final_status = "failed"
                 break
+            sample_counts.append(len(samples))
+            expected_sample_counts.append(len(dataset) * g)
+            rollout_failures.append(getattr(self, "_rollout_generation_failures", 0))
             if not samples:
                 logger.warning("GRPO iter %d produced no scored samples", it)
                 continue
@@ -302,6 +308,9 @@ class GRPOTrainer:
             "adapter_name": self._adapter_name,
             "reward_gates": reward_gates,
             "iteration_adapters": iteration_adapters,
+            "sample_counts": sample_counts,
+            "expected_sample_counts": expected_sample_counts,
+            "rollout_failures": rollout_failures,
             "hacking_metrics": monitor.snapshot(),
             "note": "reward-filtered SFT approx (backend=rft); use grpo_backend=grpo for true policy-gradient",
         }
@@ -581,6 +590,7 @@ class GRPOTrainer:
         out: list[dict[str, Any]] = []
         n_gen_failures = 0
         n_attempted = 0
+        self._rollout_generation_failures = 0
         last_err = ""
         for sample in dataset:
             prompt = sample.get("prompt", "")
@@ -614,6 +624,7 @@ class GRPOTrainer:
                     }
                 )
         # All prompts attempted and every one failed to sample → fail visibly.
+        self._rollout_generation_failures = n_gen_failures
         if n_attempted > 0 and n_gen_failures == n_attempted:
             raise MLXFineTuneError(
                 f"GRPO sampling failed for all {n_attempted} prompts "

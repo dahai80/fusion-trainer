@@ -36,10 +36,13 @@ def _state(tmp_path):
     (adapter / "adapters.safetensors").write_bytes(b"weights")
     return {
         "committed_round": 1,
+        "rounds_completed": 1,
+        "rounds": 2,
         "base_model": "model",
         "model_snapshot": "snapshot",
         "source_spec_sha256": "spec",
         "split_sha256": {"joint_select": "split"},
+        "model_hashes": {"weights": {"model.safetensors": "hash"}},
         "incumbent": {
             "prompt": "prompt",
             "prompt_sha256": hashlib.sha256(b"prompt").hexdigest(),
@@ -56,6 +59,7 @@ def _resolved():
         "model_snapshot": "snapshot",
         "source_spec_sha256": "spec",
         "split_sha256": {"joint_select": "split"},
+        "model_hashes": {"weights": {"model.safetensors": "hash"}},
         "rounds": 2,
     }
 
@@ -65,9 +69,27 @@ def test_resume_accepts_exact_committed_state(tmp_path):
     validate_resume_state(state, _resolved(), expected_next_round=2)
 
 
+def test_resume_continues_after_completed_rejected_round(tmp_path):
+    state = _state(tmp_path)
+    state["rounds_completed"] = 2
+    state["rounds"] = 3
+    resolved = _resolved()
+    resolved["rounds"] = 3
+    validate_resume_state(state, resolved, expected_next_round=3)
+
+
+@pytest.mark.parametrize("committed,completed", [(2, 1), (3, 4), (-1, 1), (1, -1)])
+def test_resume_rejects_invalid_progress_bounds(tmp_path, committed, completed):
+    state = _state(tmp_path)
+    state["committed_round"] = committed
+    state["rounds_completed"] = completed
+    with pytest.raises(ValueError, match="state|progress"):
+        validate_resume_state(state, _resolved(), expected_next_round=2)
+
+
 @pytest.mark.parametrize(
     "field",
-    ["base_model", "model_snapshot", "source_spec_sha256", "split_sha256"],
+    ["base_model", "model_snapshot", "source_spec_sha256", "split_sha256", "model_hashes"],
 )
 def test_resume_rejects_identity_mismatch(tmp_path, field):
     state = _state(tmp_path)
@@ -88,6 +110,16 @@ def test_resume_rejects_prompt_and_adapter_changes(tmp_path):
         validate_resume_state(state, _resolved(), expected_next_round=2)
 
 
+def test_resume_identity_precedes_exhausted_budget(tmp_path):
+    state = _state(tmp_path)
+    state["rounds"] = 1
+    state["model_hashes"] = "tampered"
+    resolved = _resolved()
+    resolved["rounds"] = 1
+    with pytest.raises(ValueError, match="model_hashes"):
+        validate_resume_state(state, resolved, expected_next_round=2)
+
+
 def test_resume_rejects_missing_weights_wrong_round_and_exhaustion(tmp_path):
     state = _state(tmp_path)
     (tmp_path / "adapter" / "adapters.safetensors").unlink()
@@ -97,8 +129,10 @@ def test_resume_rejects_missing_weights_wrong_round_and_exhaustion(tmp_path):
         validate_resume_state(_state(tmp_path), _resolved(), expected_next_round=1)
     resolved = _resolved()
     resolved["rounds"] = 1
+    exhausted = _state(tmp_path)
+    exhausted["rounds"] = 1
     with pytest.raises(ValueError, match="exhausted"):
-        validate_resume_state(_state(tmp_path), resolved, expected_next_round=2)
+        validate_resume_state(exhausted, resolved, expected_next_round=2)
 
 
 def test_state_rejects_parent_equal_to_candidate(tmp_path):

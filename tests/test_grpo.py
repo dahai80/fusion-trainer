@@ -314,6 +314,9 @@ class TestGRPOTrainerRun:
         assert len(result["reward_trajectory"]) == 2
         assert result["final_mean_reward"] > 0.0
         assert result["adapter_path"] == "/fake/adapter_iter_1"
+        assert result["sample_counts"] == [32, 32]
+        assert result["expected_sample_counts"] == [32, 32]
+        assert result["rollout_failures"] == [0, 0]
 
     def test_code_run(self, monkeypatch, tmp_path):
         # C2: code-mode sandbox only runs when FUSION_CODE_SANDBOX_TRUSTED=1

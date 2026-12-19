@@ -79,16 +79,29 @@ def validate_resume_state(
 ) -> None:
     validate_state(state)
     committed_round = state["committed_round"]
-    if expected_next_round != committed_round + 1:
+    completed = state.get("rounds_completed")
+    if (
+        not isinstance(completed, int)
+        or not 0 <= committed_round <= completed <= resolved["rounds"]
+        or state.get("rounds") != resolved["rounds"]
+    ):
+        raise ValueError("resume progress bounds are invalid")
+    if expected_next_round != completed + 1:
         raise ValueError(
-            f"resume next round mismatch: state commits {committed_round}, "
+            f"resume next round mismatch: state completes {completed}, "
             f"expected {expected_next_round}"
         )
-    if expected_next_round > resolved["rounds"]:
-        raise ValueError("resume round budget exhausted")
-    for field in ("base_model", "model_snapshot", "source_spec_sha256", "split_sha256"):
+    for field in (
+        "base_model",
+        "model_snapshot",
+        "source_spec_sha256",
+        "split_sha256",
+        "model_hashes",
+    ):
         if state.get(field) != resolved.get(field):
             raise ValueError(f"resume identity mismatch: {field}")
+    if expected_next_round > resolved["rounds"]:
+        raise ValueError("resume round budget exhausted")
     logger.info(
         "Validated joint resume state committed_round=%d next_round=%d",
         committed_round,
