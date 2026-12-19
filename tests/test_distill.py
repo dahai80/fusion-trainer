@@ -195,14 +195,13 @@ class TestOnPolicyDistiller:
 
 
 class TestDistillCLI:
-    def test_help(self, monkeypatch):
+    def test_help(self):
         from typer.testing import CliRunner
 
         from fusion_trainer.cli import app
 
         # Wide terminal: narrow CI TTYs wrap long flag help text mid-token.
-        monkeypatch.setenv("COLUMNS", "250")
-        r = CliRunner().invoke(app, ["distill", "--help"])
+        r = CliRunner().invoke(app, ["distill", "--help"], terminal_width=250)
         assert r.exit_code == 0
         assert "on-policy distillation" in r.output.lower()
         assert "--lora-target-modules" in r.output
