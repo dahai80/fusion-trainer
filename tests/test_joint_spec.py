@@ -7,9 +7,7 @@ import pytest
 
 from fusion_trainer.joint.spec import load_spec, resolve_spec, validate_spec
 
-SMOKE_SPEC = Path(
-    "/Users/dahai/fusion/rsi-research/bench/p7_joint_smoke_spec.json"
-)
+SMOKE_SPEC = Path(__file__).parent / "fixtures" / "p7_joint_smoke_spec.json"
 SPLITS = ("prompt_train", "adapter_train", "joint_select", "anchor")
 
 

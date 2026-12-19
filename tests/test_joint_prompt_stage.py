@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -6,7 +7,7 @@ from fusion_trainer.joint.evaluation import JointEvaluationError
 from fusion_trainer.joint.prompt_stage import run_prompt_stage
 from fusion_trainer.joint.spec import load_spec, validate_spec
 
-SMOKE_SPEC = "/Users/dahai/fusion/rsi-research/bench/p7_joint_smoke_spec.json"
+SMOKE_SPEC = str(Path(__file__).parent / "fixtures" / "p7_joint_smoke_spec.json")
 
 
 class FakeClient:

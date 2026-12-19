@@ -9,7 +9,7 @@ from fusion_trainer.joint.runner import JointRunner
 from fusion_trainer.joint.spec import load_spec, validate_spec
 from fusion_trainer.joint.state import write_json_atomic
 
-SMOKE_SPEC = "/Users/dahai/fusion/rsi-research/bench/p7_joint_smoke_spec.json"
+SMOKE_SPEC = str(Path(__file__).parent / "fixtures" / "p7_joint_smoke_spec.json")
 
 
 class FakeClient:
