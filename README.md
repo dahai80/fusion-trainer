@@ -154,6 +154,12 @@ fusion-* products (consumption layer)
 - **VLM QLoRA fail-closed** ✅ — `method=qlora` on a VLM run refuses to silently degrade to unquantized plain LoRA ([#797](https://github.com/dahai80/fusion-mlx/issues/797)); explicit opt-in `FUSION_TRAINER_ALLOW_VLM_DEGRADE=1` keeps the old warn+degrade.
 - **Version-sync CI guard** ✅ — `scripts/check_version_sync.py` fails CI when the README frontmatter version drifts from `fusion_trainer/_version.py`.
 
+### Durable Run Records (issue #196)
+- **`run_record.json`** ✅ — every delegated SFT/VLM run writes a durable UTC-stamped record: launch, per-step progress (last-seen engine snapshot), terminal status, preserved engine response/error, adapter evidence. Written atomically after every event, so a process crash never leaves a phantom `running` marker (fail-closed: exit without terminal status is recorded as `failed`).
+- **Terminal truth** ✅ — `running -> missing/cancelled/error/timeout` always produces an explicit non-success terminal status. User cancel (`stop_run`/Ctrl-C) = `cancelled`; engine restart recovery (404 / engine-side cancelled) = `interrupted`; engine failure = `failed`.
+- **Adapter evidence gate** ✅ — completion requires verified weights (`adapters.safetensors`, non-empty). `adapter_config.json` alone is `incomplete`, never success. The `ft train` CLI and nightly flywheel both fail closed on incomplete or contradictory terminal evidence.
+- **Reconciliation** ✅ — `reconcile_with_engine()` re-reads stale local `running` markers against engine truth; missing engine jobs become `interrupted`, never silently successful. Empty metrics are reported as missing evidence.
+
 ### Nightly Flywheel (issue #181)
 - **`ft flywheel nightly --canary-verdict hold|promote|rollback` consumes an independently verified fusion-eval decision after the round. It registers the exact `(model, adapter)` pair through gateway `POST /admin/api/canary/register`, then promotes with `POST /admin/api/canary/promote` or rolls back with `DELETE /admin/api/canary/{adapter}`. Default `hold` registers without changing routing share. Unknown verdicts do not register. HTTP failure never counts as a completed routing mutation. Authentication uses `FUSION_CLIENT_KEY` or the shared fusion-core gateway client-key resolver, not the admin-panel key. The dashboard publisher is fusion-eval#92; this trainer path is the decision consumer for fusion-eval#95. Production acceptance requires an actual registered canary, an eval decision, and gateway registry readback proving the mutation.
 

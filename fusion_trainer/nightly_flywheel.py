@@ -258,6 +258,24 @@ def run_nightly_round(
             }
 
         summary = Path(summary_path) if summary_path else out / "eval_summary.json"
+        from .run_record import is_success, load_run_record
+
+        nightly_record = load_run_record(out)
+        if nightly_record is not None and not is_success(nightly_record):
+            logger.error(
+                "nightly: SFT terminal evidence incomplete (status=%s) — "
+                "aborting round before eval/gate (#196)",
+                nightly_record.get("status"),
+            )
+            return {
+                "status": "incomplete",
+                "dataset": str(dataset_path),
+                "sft": sft_result,
+                "eval": None,
+                "round": None,
+                "canary": None,
+                "reason": "SFT terminal evidence incomplete (see run_record.json)",
+            }
         if run_eval_fn is not None:
             eval_result = run_eval_fn(model=model, summary_path=summary)
         elif eval_command:

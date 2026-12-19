@@ -394,6 +394,17 @@ def sft(
         err = (result or {}).get("error", "training failed (no result returned)")
         typer.echo(f"✗ SFT failed: {err}")
         raise typer.Exit(1)
+    from .run_record import is_success, load_run_record
+
+    run_dir = (result or {}).get("output_dir", "")
+    record = load_run_record(run_dir) if run_dir else None
+    if record is not None and not is_success(record):
+        typer.echo(
+            f"✗ SFT failed: terminal evidence incomplete "
+            f"(status={record.get('status')}, adapter_evidence="
+            f"{(record.get('adapter_evidence') or {}).get('ok')}); see {run_dir}/run_record.json"
+        )
+        raise typer.Exit(1)
     typer.echo(
         f"✓ SFT completed: {result.get('adapter_name', result.get('adapter_path', ''))}"
     )

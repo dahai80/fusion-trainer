@@ -14,6 +14,10 @@ source_of_truth:
   - CHANGELOG.md
 ---
 
+## v1.0.0rc71 (2026-12-19)
+
+- feat: durable run records for delegated fine-tune jobs (#196) — `run_record.json` persists launch/progress/terminal with UTC timestamps, preserved engine responses and verified adapter evidence; every terminal path explicit (cancelled vs interrupted vs failed); adapter weights required before completion (`incomplete` fail-closed); `reconcile_with_engine()` fixes stale running markers; CLI + nightly flywheel fail closed on incomplete terminal evidence
+
 ## v1.0.0rc70 (2026-12-18)
 
 - feat: continuous-score promotion gate (PR #194) — `gate_promotion_continuous()` uses a paired sign-flip permutation test on incumbent vs candidate scores (more powerful than Wilson CI on proportions for continuous scores); same underpowered/anchor-veto semantics as the binary gate
