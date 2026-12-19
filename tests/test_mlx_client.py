@@ -301,3 +301,62 @@ def test_chat_completions_forwards_timeout():
     completions = client.chat_completions(model_id="m", messages=[], timeout=99)
     assert completions == ["pong"]
     assert captured["timeout"] == 99
+
+
+def test_chat_completions_forwards_adapter_path():
+    client = MLXFineTuneClient(port=11434)
+    captured = {}
+
+    class _FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {"choices": [{"message": {"content": "pong"}}], "usage": {}}
+
+        text = "{}"
+
+    class _FakeHttp:
+        def request(self, method, url, json=None, params=None, timeout=None):
+            captured["json"] = json
+            return _FakeResp()
+
+    client._http = _FakeHttp()
+    assert client.chat_completions("m", [], adapter_path="/a") == ["pong"]
+    assert captured["json"]["adapters"] == "/a"
+
+    captured.clear()
+    assert client.chat_completions("m", [], adapter_path="") == ["pong"]
+    assert "adapters" not in captured["json"]
+
+    captured.clear()
+    assert client.chat_completions("m", []) == ["pong"]
+    assert "adapters" not in captured["json"]
+
+
+def test_chat_completions_with_usage_forwards_adapter_path():
+    client = MLXFineTuneClient(port=11434)
+    captured = {}
+
+    class _FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "choices": [{"message": {"content": "pong"}}],
+                "usage": {"completion_tokens": 3},
+            }
+
+        text = "{}"
+
+    class _FakeHttp:
+        def request(self, method, url, json=None, params=None, timeout=None):
+            captured["json"] = json
+            return _FakeResp()
+
+    client._http = _FakeHttp()
+    completions, usage = client.chat_completions_with_usage(
+        "m", [], adapter_path="/a"
+    )
+    assert completions == ["pong"]
+    assert usage == {"completion_tokens": 3}
+    assert captured["json"]["adapters"] == "/a"

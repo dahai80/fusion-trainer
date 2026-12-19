@@ -60,7 +60,7 @@ def test_resolve_resume_stages_and_sets_init(tmp_path, monkeypatch):
     staged = Path(engine.rlsl_cfg.output_dir) / "resume_stage" / "adapters.safetensors"
     assert staged.is_file()
     assert staged.read_bytes() == ckpt.read_bytes()
-    assert engine.rlsl_cfg.init_adapter_path == str(staged)
+    assert engine.rlsl_cfg.init_adapter_path == str(staged.parent)
 
 
 def test_resolve_resume_emits_event(tmp_path, monkeypatch):
@@ -83,10 +83,11 @@ def test_resolve_resume_grpo_warns_fresh(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     _make_checkpoint(tmp_path, 30)
     engine = _engine(tmp_path, method="grpo")
+    engine.rlsl_cfg.grpo_backend = "grpo"
     with caplog.at_level(logging.WARNING, logger="fusion_trainer.rlsl.pipeline"):
         engine._resolve_rl_resume()
     assert engine.rlsl_cfg.init_adapter_path == ""
-    assert any("GRPO resume is not supported" in r.message for r in caplog.records)
+    assert any("True GRPO resume is not supported" in r.message for r in caplog.records)
 
 
 def test_resolve_resume_no_checkpoint_warns_fresh(tmp_path, monkeypatch, caplog):

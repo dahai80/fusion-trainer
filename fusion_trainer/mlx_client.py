@@ -368,6 +368,7 @@ class MLXFineTuneClient:
         top_p: float = 0.9,
         max_tokens: int = 512,
         timeout: float = 120.0,
+        adapter_path: str = "",
     ) -> list[str]:
         """Sample completions via fusion-mlx /v1/chat/completions.
 
@@ -388,6 +389,7 @@ class MLXFineTuneClient:
             top_p=top_p,
             max_tokens=max_tokens,
             timeout=timeout,
+            adapter_path=adapter_path,
         )
         return completions
 
@@ -398,6 +400,7 @@ class MLXFineTuneClient:
         completion: str,
         *,
         timeout: float = 120.0,
+        adapter_path: str = "",
     ) -> dict[str, Any]:
         """Teacher-forced scoring via fusion-mlx /v1/score (upstream #1779).
 
@@ -435,6 +438,7 @@ class MLXFineTuneClient:
         top_p: float = 0.9,
         max_tokens: int = 512,
         timeout: float = 120.0,
+        adapter_path: str = "",
     ) -> tuple[list[str], dict[str, Any]]:
         """chat_completions plus the raw usage dict (completion_tokens et al).
 
@@ -450,6 +454,7 @@ class MLXFineTuneClient:
             top_p=top_p,
             max_tokens=max_tokens,
             timeout=timeout,
+            adapter_path=adapter_path,
         )
 
     def _chat_completions_raw(
@@ -462,6 +467,7 @@ class MLXFineTuneClient:
         top_p: float = 0.9,
         max_tokens: int = 512,
         timeout: float = 120.0,
+        adapter_path: str = "",
     ) -> tuple[list[str], dict[str, Any]]:
         body = {
             "model": model_id,
@@ -471,6 +477,8 @@ class MLXFineTuneClient:
             "top_p": float(top_p),
             "max_tokens": int(max_tokens),
         }
+        if adapter_path:
+            body["adapters"] = adapter_path
         # Sampling is a single user-facing call (not a long poll), but a
         # transient 5xx should still retry a couple times before failing the
         # GRPO iteration. max_retries=3 balances responsiveness vs resilience.
