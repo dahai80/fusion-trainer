@@ -52,9 +52,10 @@ def test_resolve_records_model_and_split_hashes(spec, model_snapshot):
     assert resolved["model_hashes"]["tokenizer_config.json"]
     assert resolved["model_hashes"]["weights"]["model.safetensors"]
     assert set(resolved["split_sha256"]) == set(SPLITS)
-    assert resolved["source_spec_sha256"] == hashlib.sha256(
-        SMOKE_SPEC.read_bytes()
-    ).hexdigest()
+    assert (
+        resolved["source_spec_sha256"]
+        == hashlib.sha256(SMOKE_SPEC.read_bytes()).hexdigest()
+    )
 
 
 @pytest.mark.parametrize(
@@ -68,7 +69,9 @@ def test_resolve_records_model_and_split_hashes(spec, model_snapshot):
         ),
         lambda value: value["prompt_train"][0].pop("answer"),
         lambda value: value["prompt_train"][0].__setitem__("answer", "five"),
-        lambda value: [item.__setitem__("domain", "missing") for item in value["anchor"]],
+        lambda value: [
+            item.__setitem__("domain", "missing") for item in value["anchor"]
+        ],
         lambda value: value.__setitem__("base_model", "other/model"),
         lambda value: value.__setitem__("model_snapshot", "0" * 40),
         lambda value: value["prompt"].__setitem__("rounds", 0),
@@ -82,6 +85,44 @@ def test_invalid_specs_fail_before_model_resolution(spec, mutate):
     mutate(spec)
     with pytest.raises(ValueError):
         load_spec_from_value(spec)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize(
+    "section,name",
+    [
+        ("adapter", "learning_rate"),
+        ("adapter", "lora_alpha"),
+        ("adapter", "reward_scale"),
+        ("adapter", "reward_alpha"),
+        ("evaluation", "alpha"),
+        ("evaluation", "anchor_tol"),
+    ],
+)
+def test_nonfinite_numeric_settings_are_rejected(spec, section, name, bad):
+    spec[section][name] = bad
+    with pytest.raises(ValueError, match="finite"):
+        validate_spec(spec)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_nonfinite_fixture_answers_are_rejected(spec, bad):
+    spec["prompt_train"][0]["answer"] = bad
+    with pytest.raises(ValueError, match="finite"):
+        validate_spec(spec)
+
+
+@pytest.mark.parametrize("bad", [0, 1, -0.1, 1.1])
+def test_gate_alpha_is_strictly_between_zero_and_one(spec, bad):
+    spec["evaluation"]["alpha"] = bad
+    with pytest.raises(ValueError, match="alpha"):
+        validate_spec(spec)
+
+
+def test_initial_adapter_path_must_be_absolute_when_present(spec):
+    spec["initial_adapter_path"] = "relative/adapter"
+    with pytest.raises(ValueError, match="absolute"):
+        validate_spec(spec)
 
 
 def load_spec_from_value(value):

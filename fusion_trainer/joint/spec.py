@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 import logging
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -62,13 +63,16 @@ def validate_spec(spec: dict) -> dict:
         raise ValueError(f"joint spec requires pinned model {PINNED_MODEL}")
     if spec.get("model_snapshot") != PINNED_SNAPSHOT:
         raise ValueError(f"joint spec requires pinned snapshot {PINNED_SNAPSHOT}")
-    if not isinstance(spec.get("incumbent_prompt"), str) or not spec[
-        "incumbent_prompt"
-    ].strip():
+    if (
+        not isinstance(spec.get("incumbent_prompt"), str)
+        or not spec["incumbent_prompt"].strip()
+    ):
         raise ValueError("incumbent_prompt must be nonempty")
-    if not isinstance(spec.get("rounds"), int) or isinstance(
-        spec.get("rounds"), bool
-    ) or spec["rounds"] < 1:
+    if (
+        not isinstance(spec.get("rounds"), int)
+        or isinstance(spec.get("rounds"), bool)
+        or spec["rounds"] < 1
+    ):
         raise ValueError("rounds must be at least one")
     if not isinstance(spec.get("seed"), int) or isinstance(spec.get("seed"), bool):
         raise ValueError("seed must be an integer")
@@ -89,12 +93,31 @@ def validate_spec(spec: dict) -> dict:
                 raise ValueError(f"{section}.{name} must be a positive integer")
     for name in ("learning_rate", "lora_alpha", "reward_scale", "reward_alpha"):
         value = spec["adapter"].get(name)
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            raise ValueError(f"adapter.{name} must be finite")
+        if value <= 0:
             raise ValueError(f"adapter.{name} must be positive")
     for name in ("alpha", "anchor_tol"):
         value = spec["evaluation"].get(name)
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            raise ValueError(f"evaluation.{name} must be finite")
+        if value < 0:
             raise ValueError(f"evaluation.{name} must be nonnegative")
+    if not 0 < spec["evaluation"]["alpha"] < 1:
+        raise ValueError("evaluation.alpha must be strictly between zero and one")
+    initial_adapter_path = spec.get("initial_adapter_path", "")
+    if not isinstance(initial_adapter_path, str):
+        raise ValueError("initial_adapter_path must be a string")
+    if initial_adapter_path and not Path(initial_adapter_path).is_absolute():
+        raise ValueError("initial_adapter_path must be absolute")
     seen_ids: set[str] = set()
     seen_questions: set[str] = set()
     result = copy.deepcopy(spec)
@@ -109,10 +132,14 @@ def validate_spec(spec: dict) -> dict:
             domain = fixture.get("domain")
             question = fixture.get("question")
             answer = fixture.get("answer")
-            if not all(isinstance(v, str) and v.strip() for v in (fixture_id, domain, question)):
+            if not all(
+                isinstance(v, str) and v.strip() for v in (fixture_id, domain, question)
+            ):
                 raise ValueError("fixture id/domain/question must be nonempty strings")
             if isinstance(answer, bool) or not isinstance(answer, (int, float)):
                 raise ValueError("fixture answer must be numeric")
+            if not math.isfinite(answer):
+                raise ValueError("fixture answer must be finite")
             if fixture_id in seen_ids:
                 raise ValueError(f"duplicate fixture id: {fixture_id}")
             if question in seen_questions:
@@ -181,9 +208,7 @@ def resolve_spec(
         raise ValueError("pinned model snapshot has no safetensors weights")
     result["spec_path"] = str(spec_path)
     result["source_spec_sha256"] = _sha256_file(spec_path)
-    result["split_sha256"] = {
-        name: _canonical_hash(result[name]) for name in SPLITS
-    }
+    result["split_sha256"] = {name: _canonical_hash(result[name]) for name in SPLITS}
     result["model_path"] = str(model_path)
     result["model_hashes"] = {
         "config.json": _sha256_file(config_path),

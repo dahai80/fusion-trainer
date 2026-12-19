@@ -43,4 +43,6 @@ def run(
         expected_model_id=expected_model_id,
         allow_model_download=allow_model_download,
     )
-    typer.echo(f"Joint run {result['status']}; committed round {result['committed_round']}")
+    typer.echo(
+        f"Joint run {result['status']}; committed round {result['committed_round']}"
+    )

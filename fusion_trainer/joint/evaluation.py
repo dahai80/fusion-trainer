@@ -18,9 +18,7 @@ class JointEvaluator:
         self.client = client
         self.spec = spec
 
-    def score_pair(
-        self, prompt: str, adapter_path: str, fixtures: list[dict]
-    ) -> dict:
+    def score_pair(self, prompt: str, adapter_path: str, fixtures: list[dict]) -> dict:
         if not prompt.strip():
             raise JointEvaluationError("joint evaluation prompt is empty")
         scores: list[float] = []

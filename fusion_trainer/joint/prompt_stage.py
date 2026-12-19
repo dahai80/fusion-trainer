@@ -65,7 +65,9 @@ class PromptStage:
         except Exception as exc:
             raise JointEvaluationError(f"prompt proposal failed: {exc}") from exc
         if len(completions) != 1 or not isinstance(completions[0], str):
-            raise JointEvaluationError("prompt proposal requires exactly one completion")
+            raise JointEvaluationError(
+                "prompt proposal requires exactly one completion"
+            )
         try:
             proposal = json.loads(completions[0])
         except json.JSONDecodeError as exc:

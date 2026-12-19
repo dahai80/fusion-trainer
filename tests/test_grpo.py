@@ -278,7 +278,9 @@ class TestGRPOTrainerRun:
         def fake_generate(self, prompt, n, adapter_path=""):
             return [completions[i % len(completions)] for i in range(n)]
 
-        def fake_submit(self, dataset_dir, iteration, kept_count, parent_adapter_path=""):
+        def fake_submit(
+            self, dataset_dir, iteration, kept_count, parent_adapter_path=""
+        ):
             return {
                 "status": job_status,
                 "adapter_path": f"/fake/adapter_iter_{iteration}",
@@ -383,7 +385,10 @@ class TestGRPOTrainerRun:
 class TestRFTParentChain:
     def _patch_rft(self, monkeypatch, completions, adapter_paths=None):
         calls = {"generate": [], "sft": [], "stage": []}
-        adapter_paths = adapter_paths or ["/fake/adapter_iter_0", "/fake/adapter_iter_1"]
+        adapter_paths = adapter_paths or [
+            "/fake/adapter_iter_0",
+            "/fake/adapter_iter_1",
+        ]
 
         def fake_generate(self, prompt, n, adapter_path=""):
             calls["generate"].append(adapter_path)
@@ -393,7 +398,9 @@ class TestRFTParentChain:
             calls["stage"].append(iteration)
             return f"/fake/staged_{iteration}"
 
-        def fake_submit(self, dataset_dir, iteration, kept_count, parent_adapter_path=""):
+        def fake_submit(
+            self, dataset_dir, iteration, kept_count, parent_adapter_path=""
+        ):
             calls["sft"].append(parent_adapter_path)
             return {
                 "status": "completed",
@@ -483,6 +490,110 @@ class TestRFTParentChain:
         assert result["adapter_path"] == ""
         assert calls["sft"] == ["/incumbent/adapter"]
         assert result["iteration_adapters"][-1]["status"] == "failed"
+
+    def test_zero_scored_samples_fail_instead_of_completing(
+        self, monkeypatch, tmp_path
+    ):
+        calls = self._patch_rft(monkeypatch, ["<answer>5</answer>"])
+        monkeypatch.setattr(
+            GRPOTrainer, "_sample_and_score", lambda *args, **kwargs: []
+        )
+        cfg = self._config(tmp_path, grpo_iterations=1)
+        data = [{"prompt": "2+2=?", "answer": "4"}]
+        result = GRPOTrainer(cfg).train(data)
+        assert result["status"] == "failed"
+        assert result["sample_counts"] == [0]
+        assert result["adapter_path"] == ""
+        assert calls["sft"] == []
+
+    def test_rejection_after_successful_child_fails_atomic_round(
+        self, monkeypatch, tmp_path
+    ):
+        outcomes = ["<answer>5</answer>", "<answer>5</answer>", "wrong", "wrong"]
+        calls = self._patch_rft(monkeypatch, outcomes)
+
+        def fake_sample(self, dataset, group_size, mode, scale, adapter_path=""):
+            calls["generate"].append(adapter_path)
+            samples = []
+            for item in dataset:
+                for completion in outcomes:
+                    sample = {
+                        "prompt": item["prompt"],
+                        "completion": completion,
+                        "answer": item["answer"],
+                    }
+                    reward = 1.0 if "5" in completion else 0.0
+                    samples.append({**sample, "reward": reward, "advantage": reward})
+            return samples
+
+        monkeypatch.setattr(GRPOTrainer, "_sample_and_score", fake_sample)
+        original_gate = __import__(
+            "fusion_trainer.rlsl.grpo", fromlist=["select_top_k_gated"]
+        ).select_top_k_gated
+
+        def gated(*args, **kwargs):
+            result = original_gate(*args, **kwargs)
+            if len(calls["stage"]) == 1:
+                return [], {"usable": False, "reason": "second iteration rejected"}
+            return result
+
+        monkeypatch.setattr("fusion_trainer.rlsl.grpo.select_top_k_gated", gated)
+        cfg = self._config(
+            tmp_path, grpo_iterations=2, init_adapter_path="/incumbent/adapter"
+        )
+        data = [{"prompt": f"2+{i}=?", "answer": "5"} for i in range(8)]
+        result = GRPOTrainer(cfg).train(data)
+        assert result["status"] == "failed"
+        assert result["adapter_path"] == ""
+        assert (
+            result["reason"]
+            == "partial child chain rejected before atomic joint promotion"
+        )
+
+    def test_sft_config_uses_configured_lora_shape(self, monkeypatch, tmp_path):
+        captured = []
+
+        class FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def create_job(self, **kwargs):
+                captured.append(kwargs)
+                return {"job_id": "job-0"}
+
+            def wait_for_job(self, *args, **kwargs):
+                return {"status": "completed", "adapter_path": "/fake/child"}
+
+        monkeypatch.setattr("fusion_trainer.rlsl.grpo.MLXFineTuneClient", FakeClient)
+        cfg = self._config(tmp_path)
+        cfg.sft.lora_rank = 7
+        cfg.sft.lora_alpha = 13.0
+        trainer = GRPOTrainer(cfg)
+        trainer._submit_sft_job("/fake/staged", 0, 8)
+        assert captured[0]["config"]["lora_rank"] == 7
+        assert captured[0]["config"]["lora_alpha"] == 13.0
+
+    def test_child_reusing_parent_path_fails_before_overwrite(
+        self, monkeypatch, tmp_path
+    ):
+        calls = self._patch_rft(
+            monkeypatch,
+            ["<answer>5</answer>", "<answer>5</answer>", "wrong", "wrong"],
+            adapter_paths=["/incumbent/adapter"],
+        )
+        cfg = self._config(
+            tmp_path, grpo_iterations=1, init_adapter_path="/incumbent/adapter"
+        )
+        result = GRPOTrainer(cfg).train(
+            [{"prompt": f"2+{i}=?", "answer": "5"} for i in range(8)]
+        )
+        assert result["status"] == "failed"
+        assert result["adapter_path"] == ""
+        assert (
+            result["reason"]
+            == "child adapter path must differ from parent adapter path"
+        )
+        assert result["iteration_adapters"][0]["status"] == "failed"
 
     def test_sft_config_warm_starts_parent(self, monkeypatch, tmp_path):
         captured = []

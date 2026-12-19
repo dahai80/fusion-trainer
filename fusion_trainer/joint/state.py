@@ -55,20 +55,29 @@ def _validate_incumbent(incumbent: dict) -> None:
 
 
 def validate_state(state: dict, *, candidate: dict | None = None) -> None:
-    if not isinstance(state.get("committed_round"), int) or state[
-        "committed_round"
-    ] < 0:
+    if (
+        not isinstance(state.get("committed_round"), int)
+        or state["committed_round"] < 0
+    ):
         raise ValueError("state committed_round must be nonnegative")
     _validate_incumbent(state.get("incumbent", {}))
     if candidate is not None:
         _validate_incumbent(candidate)
         incumbent = state["incumbent"]
-        if (
-            candidate["prompt_sha256"] == incumbent["prompt_sha256"]
-            and candidate.get("adapter_weight_sha256", "")
-            == incumbent.get("adapter_weight_sha256", "")
-        ):
+        if candidate["prompt_sha256"] == incumbent["prompt_sha256"] and candidate.get(
+            "adapter_weight_sha256", ""
+        ) == incumbent.get("adapter_weight_sha256", ""):
             raise ValueError("candidate must be distinct from its parent incumbent")
+        parent_path = incumbent.get("adapter_path", "")
+        child_path = candidate.get("adapter_path", "")
+        if (
+            parent_path
+            and child_path
+            and Path(parent_path).resolve() == Path(child_path).resolve()
+        ):
+            raise ValueError(
+                "candidate adapter path must differ from its parent adapter path"
+            )
 
 
 def validate_resume_state(

@@ -35,6 +35,7 @@ class JointRunner:
         self.output_dir = Path(output_dir).resolve()
         self.client = client
         self._owns_client = client is None
+        self._client_closed = False
         self.resolved: dict[str, Any] = {}
 
     def _resolve(self, *, allow_model_download: bool = False) -> dict:
@@ -61,56 +62,76 @@ class JointRunner:
             raise ValueError("real joint execution requires --approve-real-model")
         if not expected_model_id:
             raise ValueError("real joint execution requires --expected-model-id")
-        self.resolved = self._resolve(allow_model_download=allow_model_download)
-        if expected_model_id != self.resolved["base_model"]:
-            raise ValueError("expected model id does not match the joint spec")
-        state_path = self.output_dir / "state.json"
-        if self.output_dir.exists() and any(self.output_dir.iterdir()) and not resume:
-            raise ValueError("nonempty joint output directory requires --resume")
-        self.output_dir.mkdir(parents=True, exist_ok=True)
-        if resume:
-            if not state_path.is_file():
-                raise ValueError("resume requires an existing state.json")
-            state = json.loads(state_path.read_text())
-            first_round = state.get("rounds_completed", 0) + 1
-            validate_resume_state(
-                state, self.resolved, expected_next_round=first_round
+        try:
+            self.resolved = self._resolve(allow_model_download=allow_model_download)
+            if expected_model_id != self.resolved["base_model"]:
+                raise ValueError("expected model id does not match the joint spec")
+            state_path = self.output_dir / "state.json"
+            if (
+                self.output_dir.exists()
+                and any(self.output_dir.iterdir())
+                and not resume
+            ):
+                raise ValueError("nonempty joint output directory requires --resume")
+            self.output_dir.mkdir(parents=True, exist_ok=True)
+            if resume:
+                if not state_path.is_file():
+                    raise ValueError("resume requires an existing state.json")
+                state = json.loads(state_path.read_text())
+                first_round = state.get("rounds_completed", 0) + 1
+                validate_resume_state(
+                    state, self.resolved, expected_next_round=first_round
+                )
+                previous_status = state["status"]
+            else:
+                state = self._base_state()
+                write_json_atomic(self.output_dir / "spec.resolved.json", self.resolved)
+                write_json_atomic(state_path, state)
+                first_round = 1
+                previous_status = "completed_rejected"
+            self._verify_model(expected_model_id)
+            self._require_adapter_execution_identity(
+                state["incumbent"].get("adapter_path", "")
             )
-            previous_status = state["status"]
-        else:
-            state = self._base_state()
-            write_json_atomic(self.output_dir / "spec.resolved.json", self.resolved)
-            write_json_atomic(state_path, state)
-            first_round = 1
-            previous_status = "completed_rejected"
-        self._verify_model(expected_model_id)
-        accepted = previous_status == "completed_accepted"
-        any_rejection = previous_status == "completed_rejected"
-        for round_number in range(first_round, self.resolved["rounds"] + 1):
-            try:
-                outcome = self._run_round(round_number, state)
-            except Exception as exc:
-                self._write_failed_summary(state, round_number, exc)
-                raise
-            accepted = accepted or outcome["status"] == "completed_accepted"
-            any_rejection = any_rejection or outcome["status"] == "completed_rejected"
-            state["status"] = "completed_accepted" if accepted else "completed_rejected"
-            state["rounds_completed"] = round_number
-            write_json_atomic(state_path, state)
-        summary = {
-            "status": "completed_accepted" if accepted else "completed_rejected",
-            "committed_round": state["committed_round"],
-            "rounds_completed": state["rounds_completed"],
-            "final_incumbent": deepcopy(state["incumbent"]),
-            "model": self.resolved["base_model"],
-            "model_snapshot": self.resolved["model_snapshot"],
-        }
-        write_json_atomic(self.output_dir / "summary.json", summary)
-        logger.info(
-            "Joint run %s committed_round=%d rounds_completed=%d",
-            summary["status"], state["committed_round"], state["rounds_completed"],
-        )
-        return summary
+            accepted = previous_status == "completed_accepted"
+            for round_number in range(first_round, self.resolved["rounds"] + 1):
+                try:
+                    outcome = self._run_round(round_number, state)
+                except Exception as exc:
+                    self._write_failed_summary(state, round_number, exc)
+                    raise
+                accepted = accepted or outcome["status"] == "completed_accepted"
+                state["status"] = (
+                    "completed_accepted" if accepted else "completed_rejected"
+                )
+                state["rounds_completed"] = round_number
+                write_json_atomic(state_path, state)
+            summary = {
+                "status": "completed_accepted" if accepted else "completed_rejected",
+                "committed_round": state["committed_round"],
+                "rounds_completed": state["rounds_completed"],
+                "final_incumbent": deepcopy(state["incumbent"]),
+                "model": self.resolved["base_model"],
+                "model_snapshot": self.resolved["model_snapshot"],
+            }
+            write_json_atomic(self.output_dir / "summary.json", summary)
+            logger.info(
+                "Joint run %s committed_round=%d rounds_completed=%d",
+                summary["status"],
+                state["committed_round"],
+                state["rounds_completed"],
+            )
+            return summary
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        if not self._owns_client or self._client_closed:
+            return
+        self._client_closed = True
+        if self.client is not None:
+            self.client.close()
+            logger.info("Closed runner-owned MLX client")
 
     def _write_failed_summary(
         self, state: dict, round_number: int, error: Exception
@@ -145,6 +166,12 @@ class JointRunner:
 
     def _base_state(self) -> dict:
         prompt = self.resolved["incumbent_prompt"]
+        initial_adapter_path = self.resolved.get("initial_adapter_path", "")
+        if initial_adapter_path:
+            raise ValueError(
+                "initial_adapter_path requires upstream adapter content identity "
+                "verification; see fusion-mlx#2018"
+            )
         return {
             "schema_version": 1,
             "experiment_id": self.resolved["experiment_id"],
@@ -175,6 +202,38 @@ class JointRunner:
             self.client = MLXFineTuneClient(port=self.resolved["mlx_port"])
         self.client.verify_model_loaded(model_id)
         logger.info("Verified loaded joint base model %s", model_id)
+
+    def _require_adapter_execution_identity(self, adapter_path: str) -> None:
+        if not adapter_path:
+            return
+        verifier = getattr(self.client, "verify_adapter_execution_identity", None)
+        if not callable(verifier):
+            raise RuntimeError(
+                "adapter execution requires upstream content identity verification; "
+                "loaded paths alone are insufficient (fusion-mlx#2018)"
+            )
+        expected = adapter_weight_sha256(adapter_path)
+        try:
+            identity = verifier(adapter_path, expected)
+        except Exception as exc:
+            raise RuntimeError(
+                "adapter execution content identity verification failed "
+                "(fusion-mlx#2018)"
+            ) from exc
+        if not isinstance(identity, dict) or not identity.get("verified"):
+            raise RuntimeError(
+                "adapter execution content identity was not verified (fusion-mlx#2018)"
+            )
+        if (
+            Path(str(identity.get("adapter_path", ""))).resolve()
+            != Path(adapter_path).resolve()
+            or identity.get("adapter_weight_sha256") != expected
+        ):
+            raise RuntimeError(
+                "adapter execution content identity does not match expected weights "
+                "(fusion-mlx#2018)"
+            )
+        logger.info("Verified adapter execution content identity %s", adapter_path)
 
     def _run_round(self, round_number: int, state: dict) -> dict:
         round_dir = self.output_dir / "rounds" / f"{round_number:04d}"
@@ -212,12 +271,15 @@ class JointRunner:
             adapter_path = adapter_result.get("adapter_path", "")
             if not adapter_path:
                 raise RuntimeError("adapter weights missing from completed RFT result")
+            self._require_adapter_execution_identity(adapter_path)
             candidate = self._pair(selected["prompt"], adapter_path)
             validate_state(state, candidate=candidate)
             evidence["stage"] = "anchor"
             write_json_atomic(round_dir / "round.json", evidence)
             if not state["anchor_levels"]:
-                incumbent_anchor = JointEvaluator(self.client, self.resolved).score_pair(
+                incumbent_anchor = JointEvaluator(
+                    self.client, self.resolved
+                ).score_pair(
                     parent["prompt"], parent["adapter_path"], self.resolved["anchor"]
                 )
                 write_json_atomic(round_dir / "incumbent_anchor.json", incumbent_anchor)
@@ -242,7 +304,9 @@ class JointRunner:
             else:
                 state["incumbent"] = candidate
                 state["committed_round"] = round_number
-                for domain, value in evaluation["candidate_anchor"]["by_domain"].items():
+                for domain, value in evaluation["candidate_anchor"][
+                    "by_domain"
+                ].items():
                     state["anchor_levels"][domain] = max(
                         state["anchor_levels"].get(domain, value), value
                     )
@@ -256,14 +320,27 @@ class JointRunner:
             evidence["status"] = "failed"
             evidence["error"] = str(exc)
             write_json_atomic(round_dir / "round.json", evidence)
-            logger.exception("Joint round %d failed without incumbent replacement", round_number)
+            logger.exception(
+                "Joint round %d failed without incumbent replacement", round_number
+            )
             raise
 
     def _train_adapter(
         self, round_number: int, prompt: str, adapter_path: str, round_dir: Path
     ) -> dict:
         settings = self.resolved["adapter"]
-        config = TrainerConfig(seed=self.resolved["seed"], mlx_port=self.resolved["mlx_port"])
+        if adapter_path:
+            self._require_adapter_execution_identity(adapter_path)
+        elif settings["iterations"] > 1 and not callable(
+            getattr(self.client, "verify_adapter_execution_identity", None)
+        ):
+            raise RuntimeError(
+                "multi-iteration RFT requires prospective child execution identity "
+                "verification (fusion-mlx#2018); refusing a partial child chain"
+            )
+        config = TrainerConfig(
+            seed=self.resolved["seed"], mlx_port=self.resolved["mlx_port"]
+        )
         config.sft.model = self.resolved["base_model"]
         config.sft.lora_rank = settings["lora_rank"]
         config.sft.lora_alpha = settings["lora_alpha"]
@@ -299,24 +376,36 @@ class JointRunner:
             trainer.close()
         write_json_atomic(round_dir / "adapter.json", result)
         if result["status"] in {"completed", "completed_rejected"}:
-            expected = len(dataset) * settings["group_size"] * settings["iterations"]
             counts = result.get("sample_counts", [])
             expected_counts = result.get("expected_sample_counts", [])
             failures = result.get("rollout_failures", [])
+            gates = result.get("reward_gates", [])
+            minimum_iterations = settings["iterations"]
+            if result["status"] == "completed_rejected":
+                if result.get("adapter_path") or any(
+                    item.get("status") == "completed"
+                    for item in result.get("iteration_adapters", [])
+                ):
+                    raise RuntimeError(
+                        "partial child chain rejected before atomic joint promotion"
+                    )
+                if len(gates) != 1 or gates[0].get("promoted", True):
+                    raise RuntimeError(
+                        "normal RFT reward rejection must occur before the first child adapter"
+                    )
+                minimum_iterations = 1
             expected_by_iteration = [
                 len(dataset) * settings["group_size"]
-            ] * settings["iterations"]
+            ] * minimum_iterations
             complete = (
-                len(counts) == settings["iterations"]
+                len(counts) == minimum_iterations
                 and counts == expected_counts == expected_by_iteration
-                and failures == [0] * settings["iterations"]
-                and sum(counts) == expected
+                and failures == [0] * minimum_iterations
             )
             if not complete:
                 raise RuntimeError(
-                    f"incomplete RFT rollout: expected {expected} samples, "
-                    f"counts={counts}, expected_counts={expected_counts}, "
-                    f"failures={failures}"
+                    f"incomplete RFT rollout: counts={counts}, "
+                    f"expected_counts={expected_counts}, failures={failures}"
                 )
         if result["status"] == "completed" and not result.get("adapter_path"):
             raise RuntimeError("adapter weights missing from completed RFT result")

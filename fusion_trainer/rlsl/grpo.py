@@ -162,6 +162,7 @@ class GRPOTrainer:
 
         reward_trajectory: list[float] = []
         final_status = "completed"
+        final_reason = ""
         last_adapter = ""
         parent_adapter_path = self.rlsl_cfg.init_adapter_path
         reward_gates: list[dict[str, Any]] = []
@@ -195,8 +196,10 @@ class GRPOTrainer:
             expected_sample_counts.append(len(dataset) * g)
             rollout_failures.append(getattr(self, "_rollout_generation_failures", 0))
             if not samples:
-                logger.warning("GRPO iter %d produced no scored samples", it)
-                continue
+                logger.error("GRPO iter %d produced no scored samples", it)
+                final_status = "failed"
+                final_reason = "no scored samples"
+                break
 
             kept, reward_gate = select_top_k_gated(
                 samples, top_k, alpha=0.05, seed=int(self.config.seed)
@@ -209,6 +212,11 @@ class GRPOTrainer:
                     reward_gate.get("reason", ""),
                 )
                 final_status = "completed_rejected"
+                if last_adapter:
+                    final_status = "failed"
+                    final_reason = "partial child chain rejected before atomic joint promotion"
+                    last_adapter = ""
+                    logger.error("RFT iter %d rejected after a child adapter was produced", it)
                 break
 
             staged = self._stage_sft(kept, it)
@@ -261,7 +269,17 @@ class GRPOTrainer:
             if chain_status == "completed" and not child_adapter:
                 chain_status = "failed"
                 job_result = {**job_result, "status": "failed"}
+                final_reason = "completed RFT job has no adapter path"
                 logger.error("RFT iter %d completed without an adapter path", it)
+            if (
+                chain_status == "completed"
+                and parent_adapter_path
+                and Path(child_adapter).resolve() == Path(parent_adapter_path).resolve()
+            ):
+                chain_status = "failed"
+                job_result = {**job_result, "status": "failed"}
+                final_reason = "child adapter path must differ from parent adapter path"
+                logger.error("RFT iter %d child path equals parent adapter path", it)
             iteration_adapters.append(
                 {
                     "iteration": it,
@@ -306,6 +324,7 @@ class GRPOTrainer:
             "final_mean_reward": reward_trajectory[-1] if reward_trajectory else 0.0,
             "adapter_path": last_adapter,
             "adapter_name": self._adapter_name,
+            "reason": final_reason,
             "reward_gates": reward_gates,
             "iteration_adapters": iteration_adapters,
             "sample_counts": sample_counts,
@@ -889,8 +908,8 @@ class GRPOTrainer:
         adapter_name = f"grpo_iter_{iteration}_{self._run_suffix}"
         cfg = {
             "fine_tune_type": "lora",
-            "lora_rank": 16,
-            "lora_alpha": 32.0,
+            "lora_rank": int(self.config.sft.lora_rank),
+            "lora_alpha": float(self.config.sft.lora_alpha),
             "optimizer": "adamw",
             "learning_rate": float(self.rlsl_cfg.learning_rate),
             "batch_size": int(self.rlsl_cfg.batch_size),

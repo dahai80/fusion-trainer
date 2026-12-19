@@ -89,7 +89,13 @@ def test_resume_rejects_invalid_progress_bounds(tmp_path, committed, completed):
 
 @pytest.mark.parametrize(
     "field",
-    ["base_model", "model_snapshot", "source_spec_sha256", "split_sha256", "model_hashes"],
+    [
+        "base_model",
+        "model_snapshot",
+        "source_spec_sha256",
+        "split_sha256",
+        "model_hashes",
+    ],
 )
 def test_resume_rejects_identity_mismatch(tmp_path, field):
     state = _state(tmp_path)
@@ -139,4 +145,28 @@ def test_state_rejects_parent_equal_to_candidate(tmp_path):
     state = _state(tmp_path)
     candidate = copy.deepcopy(state["incumbent"])
     with pytest.raises(ValueError, match="distinct"):
+        validate_state(state, candidate=candidate)
+
+
+def test_state_rejects_child_reusing_parent_adapter_path(tmp_path):
+    state = _state(tmp_path)
+    candidate = copy.deepcopy(state["incumbent"])
+    candidate["prompt"] = "changed"
+    candidate["prompt_sha256"] = hashlib.sha256(b"changed").hexdigest()
+    with pytest.raises(ValueError, match="adapter path"):
+        validate_state(state, candidate=candidate)
+
+
+def test_state_rejects_rewritten_weights_at_existing_child_path(tmp_path):
+    state = _state(tmp_path)
+    child = tmp_path / "child"
+    child.mkdir()
+    (child / "adapters.safetensors").write_bytes(b"original")
+    candidate = {
+        **copy.deepcopy(state["incumbent"]),
+        "adapter_path": str(child),
+        "adapter_weight_sha256": adapter_weight_sha256(str(child)),
+    }
+    (child / "adapters.safetensors").write_bytes(b"rewritten")
+    with pytest.raises(ValueError, match="adapter weight hash"):
         validate_state(state, candidate=candidate)
