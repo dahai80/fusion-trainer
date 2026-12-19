@@ -222,12 +222,23 @@ def _patch_mlx_client(
     monkeypatch,
     events: list[dict] | None = None,
     final_status: str = "completed",
-    adapter_path: str = "/fake/adapters/m/adapter",
+    adapter_path: str | None = None,
+    tmp_path=None,
 ):
     """Patch MLXFineTuneClient so _run_training runs without a server.
 
     Returns a list that records create_job calls for assertions.
     """
+    if adapter_path is None:
+        import tempfile
+        from pathlib import Path
+
+        base = Path(tmp_path) if tmp_path else Path(tempfile.mkdtemp())
+        d = base / "adapters" / "m" / "adapter"
+        d.mkdir(parents=True, exist_ok=True)
+        if final_status == "completed":
+            (d / "adapters.safetensors").write_bytes(b"fake-weights")
+        adapter_path = str(d)
     calls: list[dict] = []
 
     class _FakeClient:
@@ -495,13 +506,22 @@ def _patch_mlx_client_vlm(
     monkeypatch,
     events: list[dict] | None = None,
     final_status: str = "completed",
-    adapter_path: str = "/fake/adapters/m/vlm_adapter",
+    adapter_path: str | None = None,
 ):
     """Patch MLXFineTuneClient for the VLM path.
 
     Records create_vlm_job calls (NOT create_job) and ensures stage_dataset
     is never invoked. Returns the call list.
     """
+    if adapter_path is None:
+        import tempfile
+        from pathlib import Path
+
+        d = Path(tempfile.mkdtemp()) / "vlm_adapter"
+        d.mkdir(parents=True, exist_ok=True)
+        if final_status == "completed":
+            (d / "adapters.safetensors").write_bytes(b"fake-vlm-weights")
+        adapter_path = str(d)
     calls: list[dict] = []
     staged_invocations: list[str] = []
 
@@ -625,7 +645,9 @@ class TestVLMTraining:
             _patch_mlx_client_vlm(monkeypatch)
             from fusion_trainer.mlx_client import MLXFineTuneError
 
-            with pytest.raises(MLXFineTuneError, match="FUSION_TRAINER_ALLOW_VLM_DEGRADE"):
+            with pytest.raises(
+                MLXFineTuneError, match="FUSION_TRAINER_ALLOW_VLM_DEGRADE"
+            ):
                 trainer._run_training(train_loader, [])
 
     def test_run_training_vlm_qlora_degrade_with_explicit_opt_in(

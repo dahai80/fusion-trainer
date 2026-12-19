@@ -47,6 +47,16 @@ def _make_sft_config(
     )
 
 
+
+def _fake_adapter_dir():
+    import tempfile
+    from pathlib import Path
+
+    d = Path(tempfile.mkdtemp()) / "adapter"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "adapters.safetensors").write_bytes(b"fake-weights")
+    return str(d)
+
 def _patch_sft_client(monkeypatch, events=None, final_status="completed"):
     """Patch MLXFineTuneClient so SFT runs without a server."""
     events = events or [
@@ -86,7 +96,7 @@ def _patch_sft_client(monkeypatch, events=None, final_status="completed"):
                     on_progress({"status": "running", "events": [ev]}, [ev])
             return {
                 "status": final_status,
-                "adapter_path": "/fake/adapters/m/adapter",
+                "adapter_path": _fake_adapter_dir(),
                 "events": events,
                 "error": "" if final_status == "completed" else "boom",
             }
@@ -483,7 +493,7 @@ class TestRunQueue:
             release_a.wait(timeout=15)
             return {
                 "status": "completed",
-                "adapter_path": "/fake/a",
+                "adapter_path": _fake_adapter_dir(),
                 "events": [],
                 "error": "",
             }
@@ -527,7 +537,7 @@ class TestRunQueue:
         def _slow_wait(self, job_id, on_progress=None, **kw):
             order.append("first")
             release.wait(timeout=15)
-            return {"status": "completed", "adapter_path": "/x", "events": [], "error": ""}
+            return {"status": "completed", "adapter_path": _fake_adapter_dir(), "events": [], "error": ""}
 
         monkeypatch.setattr(rm_mod.MLXFineTuneClient, "wait_for_job", _slow_wait)
 
@@ -553,7 +563,7 @@ class TestRunQueue:
 
         def _slow_wait(job_id, on_progress=None, **kw):
             release.wait(timeout=15)
-            return {"status": "completed", "adapter_path": "/x", "events": [], "error": ""}
+            return {"status": "completed", "adapter_path": _fake_adapter_dir(), "events": [], "error": ""}
 
         monkeypatch.setattr(rm_mod.MLXFineTuneClient, "wait_for_job", _slow_wait)
 

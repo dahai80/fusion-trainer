@@ -46,3 +46,6 @@ logs/
 *.ckpt
 # --- Bridge local venv (not committed) ---
 .venv-bridge/
+
+# --- Local worktrees ---
+.worktrees/

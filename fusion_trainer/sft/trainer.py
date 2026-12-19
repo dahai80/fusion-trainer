@@ -680,17 +680,46 @@ class SFTTrainer:
             )
 
         self._global_step = 0
+        from ..run_record import RunRecord, verify_adapter_evidence
+
+        vlm_record = RunRecord(self._output_dir)
+        vlm_record.start(
+            model=self.sft_cfg.model, job_id=job_id, adapter_name=adapter_name
+        )
+
+        def _vlm_progress(j: dict[str, Any], evs: list[dict[str, Any]]) -> None:
+            self._ingest_progress(j, evs, exp_logger)
+            try:
+                vlm_record.progress(
+                    step=self._global_step, job_id=j.get("job_id", ""), engine=j
+                )
+            except Exception as rec_exc:
+                logger.warning("VLM run record progress failed: %s", rec_exc)
+
         try:
             final_job = client.wait_for_vlm_job(
                 job_id,
-                on_progress=lambda j, ev: self._ingest_progress(j, ev, exp_logger),
+                on_progress=_vlm_progress,
                 poll_interval=2.0,
                 is_canceled=getattr(self, "is_canceled", None),
             )
         except MLXFineTuneError as exc:
             print(f"      ✗ VLM training failed: {exc}")
+            terminal = (
+                "cancelled"
+                if str(exc).endswith("cancelled by user")
+                else "interrupted"
+                if getattr(exc, "status_code", None) == 404
+                else "failed"
+            )
+            vlm_record.terminal(
+                terminal,
+                job_id=job_id,
+                error=str(exc),
+                detail=f"VLM engine interaction ended: {terminal}",
+            )
             return {
-                "status": "failed",
+                "status": terminal,
                 "error": str(exc),
                 "output_dir": str(self._output_dir),
                 "method": self.sft_cfg.method,
@@ -700,17 +729,48 @@ class SFTTrainer:
         status = final_job.get("status", "")
         if status != "completed":
             print(f"      ✗ VLM job ended with status: {status}")
+            terminal = "interrupted" if status == "cancelled" else "failed"
+            vlm_record.terminal(
+                terminal,
+                job_id=job_id,
+                error=final_job.get("error", "")
+                or f"VLM engine terminal status {status!r}",
+                engine_response=final_job,
+                detail="VLM non-completed engine terminal status",
+            )
             return {
-                "status": status,
+                "status": terminal,
                 "error": final_job.get("error", ""),
                 "output_dir": str(self._output_dir),
                 "method": self.sft_cfg.method,
                 "model_type": "vlm",
             }
 
-        adapter_path = final_job.get("adapter_path", "")
+        adapter_path = final_job.get("adapter_path", "") or str(
+            MLX_ADAPTER_BASE_DIR / self.sft_cfg.model / adapter_name
+        )
         self._adapter_path = adapter_path
         self._save_final(adapter_path=adapter_path)
+        vlm_evidence = verify_adapter_evidence(adapter_path)
+        vlm_record.attach_adapter_evidence(vlm_evidence)
+        if not vlm_evidence["ok"]:
+            vlm_record.terminal(
+                "incomplete",
+                job_id=job_id,
+                error=f"VLM engine completed but adapter evidence incomplete: {vlm_evidence['missing']}",
+                engine_response=final_job,
+                detail="fail-closed: adapter weights not verified",
+            )
+            return {
+                "status": "incomplete",
+                "error": "adapter evidence incomplete (see run_record.json)",
+                "job_id": job_id,
+                "adapter_evidence": vlm_evidence,
+                "output_dir": str(self._output_dir),
+                "method": self.sft_cfg.method,
+                "model_type": "vlm",
+            }
+        vlm_record.terminal("completed", job_id=job_id, engine_response=final_job)
 
         result = {
             "status": "completed",
@@ -827,6 +887,27 @@ class SFTTrainer:
                     f"— nothing left to do."
                 )
                 print(f"      Adapter: {src}")
+                from ..run_record import RunRecord, verify_adapter_evidence
+
+                noop_record = RunRecord(self._output_dir)
+                noop_evidence = verify_adapter_evidence(src)
+                noop_record.attach_adapter_evidence(noop_evidence)
+                if not noop_evidence["ok"]:
+                    noop_record.terminal(
+                        "incomplete",
+                        error=f"resumed_noop but checkpoint evidence incomplete: {noop_evidence['missing']}",
+                        detail="fail-closed: existing checkpoint is not a valid snapshot",
+                    )
+                    return {
+                        "status": "incomplete",
+                        "error": "resume checkpoint evidence incomplete",
+                        "output_dir": str(self._output_dir),
+                        "method": self.sft_cfg.method,
+                    }
+                noop_record.terminal(
+                    "completed",
+                    detail="resumed_noop: run already trained; existing checkpoint verified",
+                )
                 return {
                     "status": "completed",
                     "resumed_noop": True,
@@ -837,6 +918,9 @@ class SFTTrainer:
                     "method": self.sft_cfg.method,
                 }
 
+            from ..run_record import RunRecord
+
+            run_record = RunRecord(self._output_dir)
             client = MLXFineTuneClient(port=self.config.mlx_port)
             job = client.create_job(
                 model_id=self.sft_cfg.model,
@@ -845,6 +929,9 @@ class SFTTrainer:
                 adapter_name=adapter_name,
             )
             job_id = job.get("job_id", "")
+            run_record.start(
+                model=self.sft_cfg.model, job_id=job_id, adapter_name=adapter_name
+            )
             self._persist_job_state("running", job_id)
             print(f"      Submitted fine-tune job: {job_id}")
             print(
@@ -864,14 +951,42 @@ class SFTTrainer:
                 )
 
             self._global_step = 0
+
+            def _record_progress(j: dict[str, Any], evs: list[dict[str, Any]]) -> None:
+                self._ingest_progress(j, evs, exp_logger)
+                try:
+                    run_record.progress(
+                        step=self._global_step,
+                        job_id=j.get("job_id", ""),
+                        engine=j,
+                    )
+                except Exception as rec_exc:
+                    logger.warning("run record progress failed: %s", rec_exc)
+
             try:
                 final_job = client.wait_for_job(
                     job_id,
-                    on_progress=lambda j, ev: self._ingest_progress(j, ev, exp_logger),
+                    on_progress=_record_progress,
                     poll_interval=2.0,
                     is_canceled=getattr(self, "is_canceled", None),
                 )
             except MLXFineTuneError as exc:
+                if str(exc).endswith("cancelled by user"):
+                    run_record.terminal(
+                        "cancelled",
+                        job_id=job_id,
+                        error=str(exc),
+                        detail="process interruption: user cancel (stop_run / Ctrl-C)",
+                    )
+                    self._persist_job_state("cancelled", job_id)
+                    exp_logger.save()
+                    return {
+                        "status": "cancelled",
+                        "error": str(exc),
+                        "job_id": job_id,
+                        "output_dir": str(self._output_dir),
+                        "method": self.sft_cfg.method,
+                    }
                 if getattr(exc, "status_code", None) == 404:
                     # #65: engine restarted and dropped the persisted job.
                     # Fail NOW as interrupted — never zombie-poll to timeout.
@@ -888,6 +1003,12 @@ class SFTTrainer:
                         "        Rerun with --resume to continue from the checkpoint."
                     )
                     self._persist_job_state("interrupted", job_id)
+                    run_record.terminal(
+                        "interrupted",
+                        job_id=job_id,
+                        error=str(exc),
+                        detail="engine interruption: job lost (fusion-mlx restart dropped it)",
+                    )
                     exp_logger.save()
                     return {
                         "status": "interrupted",
@@ -900,6 +1021,12 @@ class SFTTrainer:
                     }
                 print(f"      ✗ Training failed: {exc}")
                 self._persist_job_state("failed", job_id)
+                run_record.terminal(
+                    "failed",
+                    job_id=job_id,
+                    error=str(exc),
+                    detail="engine error during training",
+                )
                 exp_logger.save()
                 return {
                     "status": "failed",
@@ -928,6 +1055,13 @@ class SFTTrainer:
                         "        Rerun with --resume to continue from the checkpoint."
                     )
                     self._persist_job_state("interrupted", job_id)
+                    run_record.terminal(
+                        "interrupted",
+                        job_id=job_id,
+                        error=final_job.get("error", "") or "cancelled engine-side",
+                        engine_response=final_job,
+                        detail="engine interruption: cancelled engine-side (restart recovery)",
+                    )
                     exp_logger.save()
                     return {
                         "status": "interrupted",
@@ -940,6 +1074,14 @@ class SFTTrainer:
                     }
                 print(f"      ✗ Job ended with status: {status}")
                 self._persist_job_state(status or "failed", job_id)
+                run_record.terminal(
+                    "failed",
+                    job_id=job_id,
+                    error=final_job.get("error", "")
+                    or f"engine terminal status {status!r}",
+                    engine_response=final_job,
+                    detail="non-completed engine terminal status",
+                )
                 exp_logger.save()
                 return {
                     "status": status,
@@ -948,10 +1090,52 @@ class SFTTrainer:
                     "method": self.sft_cfg.method,
                 }
 
+            from ..run_record import verify_adapter_evidence
+
             adapter_path = final_job.get("adapter_path", "")
             self._adapter_path = adapter_path
             self._save_final(adapter_path=adapter_path)
             self._persist_job_state("completed", job_id)
+            evidence = (
+                verify_adapter_evidence(adapter_path)
+                if adapter_path
+                else {
+                    "ok": False,
+                    "dir": "",
+                    "missing": ["adapter_path absent in engine response"],
+                    "empty_files": [],
+                }
+            )
+            run_record.attach_adapter_evidence(evidence)
+            if not evidence["ok"]:
+                run_record.terminal(
+                    "incomplete",
+                    job_id=job_id,
+                    error=(
+                        "engine reported completed but adapter evidence is "
+                        f"incomplete: missing={evidence['missing']} "
+                        f"empty={evidence['empty_files']}"
+                    ),
+                    engine_response=final_job,
+                    detail="fail-closed: adapter_config.json alone is not a valid snapshot",
+                )
+                exp_logger.save()
+                logger.error(
+                    "engine completed but adapter evidence missing; run marked incomplete"
+                )
+                return {
+                    "status": "incomplete",
+                    "error": "adapter evidence incomplete (see run_record.json)",
+                    "job_id": job_id,
+                    "adapter_evidence": evidence,
+                    "output_dir": str(self._output_dir),
+                    "method": self.sft_cfg.method,
+                }
+            run_record.terminal(
+                "completed",
+                job_id=job_id,
+                engine_response=final_job,
+            )
             exp_logger.save()
 
             result = {
@@ -977,6 +1161,20 @@ class SFTTrainer:
         finally:
             # E4: flush + close logger + pooled client on EVERY exit path,
             # including non-MLXFineTuneError exceptions that previously leaked.
+            # #196: an unexpected exception (OSError, KeyboardInterrupt, ...)
+            # must not leave a phantom 'running' record — mark failed.
+            if "run_record" in dir() and run_record.data.get("status") == "running":
+                logger.error(
+                    "run %s exited without terminal status — marking failed "
+                    "(process interruption or unexpected exception)",
+                    run_record.data.get("engine_job_id", "?"),
+                )
+                run_record.terminal(
+                    "failed",
+                    job_id=run_record.data.get("engine_job_id", ""),
+                    error="process exited without terminal status (interruption or unexpected exception)",
+                    detail="fail-closed: no terminal evidence was written before exit",
+                )
             try:
                 exp_logger.save()
                 exp_logger.close()
