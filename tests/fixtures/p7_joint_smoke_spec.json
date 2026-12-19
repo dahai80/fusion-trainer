@@ -1,0 +1,367 @@
+{
+    "schema_version": 1,
+    "experiment_id": "p7-joint-rft-smoke-20261219",
+    "base_model": "mlx-community/Qwen3.5-0.8B-MLX-8bit",
+    "model_snapshot": "45917392c34ba9b095b192a5acfad126ab764ed9",
+    "initial_adapter_path": "",
+    "incumbent_prompt": "Solve the arithmetic problem. Return only the final integer answer with no explanation.",
+    "mlx_port": 11434,
+    "rounds": 1,
+    "prompt": {
+        "rounds": 1,
+        "trials": 1,
+        "min_pairs": 8,
+        "proposer_max_tokens": 192,
+        "scorer_max_tokens": 96,
+        "temperature": 0.0,
+        "top_p": 1.0
+    },
+    "adapter": {
+        "backend": "rft",
+        "iterations": 1,
+        "group_size": 4,
+        "top_k": 1,
+        "ppo_epochs": 1,
+        "batch_size": 1,
+        "learning_rate": 5e-06,
+        "response_length": 96,
+        "temperature": 0.7,
+        "top_p": 0.9,
+        "max_seq_length": 512,
+        "lora_rank": 16,
+        "lora_alpha": 32.0,
+        "reward_mode": "math",
+        "reward_scale": 1.0,
+        "reward_alpha": 0.05
+    },
+    "evaluation": {
+        "max_tokens": 96,
+        "temperature": 0.0,
+        "top_p": 1.0,
+        "alpha": 0.05,
+        "min_n": 32,
+        "permutation_seed": 20261219,
+        "anchor_tol": 0.0
+    },
+    "seed": 20261219,
+    "prompt_train": [
+        {
+            "id": "prompt-01",
+            "domain": "arithmetic",
+            "question": "Compute 47 + 22. Return only the integer answer.",
+            "answer": 69
+        },
+        {
+            "id": "prompt-02",
+            "domain": "arithmetic",
+            "question": "Compute 84 + 41. Return only the integer answer.",
+            "answer": 125
+        },
+        {
+            "id": "prompt-03",
+            "domain": "arithmetic",
+            "question": "Compute 31 + 13. Return only the integer answer.",
+            "answer": 44
+        },
+        {
+            "id": "prompt-04",
+            "domain": "arithmetic",
+            "question": "Compute 68 + 32. Return only the integer answer.",
+            "answer": 100
+        },
+        {
+            "id": "prompt-05",
+            "domain": "arithmetic",
+            "question": "Compute 15 + 4. Return only the integer answer.",
+            "answer": 19
+        },
+        {
+            "id": "prompt-06",
+            "domain": "arithmetic",
+            "question": "Compute 52 + 23. Return only the integer answer.",
+            "answer": 75
+        },
+        {
+            "id": "prompt-07",
+            "domain": "arithmetic",
+            "question": "Compute 89 + 42. Return only the integer answer.",
+            "answer": 131
+        },
+        {
+            "id": "prompt-08",
+            "domain": "arithmetic",
+            "question": "Compute 36 + 14. Return only the integer answer.",
+            "answer": 50
+        }
+    ],
+    "adapter_train": [
+        {
+            "id": "adapter-01",
+            "domain": "arithmetic",
+            "question": "Compute 117 + 42. Return only the integer answer.",
+            "answer": 159
+        },
+        {
+            "id": "adapter-02",
+            "domain": "arithmetic",
+            "question": "Compute 24 + 14. Return only the integer answer.",
+            "answer": 38
+        },
+        {
+            "id": "adapter-03",
+            "domain": "arithmetic",
+            "question": "Compute 61 + 33. Return only the integer answer.",
+            "answer": 94
+        },
+        {
+            "id": "adapter-04",
+            "domain": "arithmetic",
+            "question": "Compute 98 + 5. Return only the integer answer.",
+            "answer": 103
+        },
+        {
+            "id": "adapter-05",
+            "domain": "arithmetic",
+            "question": "Compute 135 + 24. Return only the integer answer.",
+            "answer": 159
+        },
+        {
+            "id": "adapter-06",
+            "domain": "arithmetic",
+            "question": "Compute 42 + 43. Return only the integer answer.",
+            "answer": 85
+        },
+        {
+            "id": "adapter-07",
+            "domain": "arithmetic",
+            "question": "Compute 79 + 15. Return only the integer answer.",
+            "answer": 94
+        },
+        {
+            "id": "adapter-08",
+            "domain": "arithmetic",
+            "question": "Compute 116 + 34. Return only the integer answer.",
+            "answer": 150
+        }
+    ],
+    "joint_select": [
+        {
+            "id": "joint-01",
+            "domain": "arithmetic",
+            "question": "Compute 207 + 15. Return only the integer answer.",
+            "answer": 222
+        },
+        {
+            "id": "joint-02",
+            "domain": "arithmetic",
+            "question": "Compute 244 + 34. Return only the integer answer.",
+            "answer": 278
+        },
+        {
+            "id": "joint-03",
+            "domain": "arithmetic",
+            "question": "Compute 61 + 6. Return only the integer answer.",
+            "answer": 67
+        },
+        {
+            "id": "joint-04",
+            "domain": "arithmetic",
+            "question": "Compute 98 + 25. Return only the integer answer.",
+            "answer": 123
+        },
+        {
+            "id": "joint-05",
+            "domain": "arithmetic",
+            "question": "Compute 135 + 44. Return only the integer answer.",
+            "answer": 179
+        },
+        {
+            "id": "joint-06",
+            "domain": "arithmetic",
+            "question": "Compute 172 + 16. Return only the integer answer.",
+            "answer": 188
+        },
+        {
+            "id": "joint-07",
+            "domain": "arithmetic",
+            "question": "Compute 209 + 35. Return only the integer answer.",
+            "answer": 244
+        },
+        {
+            "id": "joint-08",
+            "domain": "arithmetic",
+            "question": "Compute 246 + 7. Return only the integer answer.",
+            "answer": 253
+        },
+        {
+            "id": "joint-09",
+            "domain": "arithmetic",
+            "question": "Compute 63 + 26. Return only the integer answer.",
+            "answer": 89
+        },
+        {
+            "id": "joint-10",
+            "domain": "arithmetic",
+            "question": "Compute 100 + 45. Return only the integer answer.",
+            "answer": 145
+        },
+        {
+            "id": "joint-11",
+            "domain": "arithmetic",
+            "question": "Compute 137 + 17. Return only the integer answer.",
+            "answer": 154
+        },
+        {
+            "id": "joint-12",
+            "domain": "arithmetic",
+            "question": "Compute 174 + 36. Return only the integer answer.",
+            "answer": 210
+        },
+        {
+            "id": "joint-13",
+            "domain": "arithmetic",
+            "question": "Compute 211 + 8. Return only the integer answer.",
+            "answer": 219
+        },
+        {
+            "id": "joint-14",
+            "domain": "arithmetic",
+            "question": "Compute 248 + 27. Return only the integer answer.",
+            "answer": 275
+        },
+        {
+            "id": "joint-15",
+            "domain": "arithmetic",
+            "question": "Compute 65 + 46. Return only the integer answer.",
+            "answer": 111
+        },
+        {
+            "id": "joint-16",
+            "domain": "arithmetic",
+            "question": "Compute 102 + 18. Return only the integer answer.",
+            "answer": 120
+        },
+        {
+            "id": "joint-17",
+            "domain": "arithmetic",
+            "question": "Compute 139 + 37. Return only the integer answer.",
+            "answer": 176
+        },
+        {
+            "id": "joint-18",
+            "domain": "arithmetic",
+            "question": "Compute 176 + 9. Return only the integer answer.",
+            "answer": 185
+        },
+        {
+            "id": "joint-19",
+            "domain": "arithmetic",
+            "question": "Compute 213 + 28. Return only the integer answer.",
+            "answer": 241
+        },
+        {
+            "id": "joint-20",
+            "domain": "arithmetic",
+            "question": "Compute 30 + 47. Return only the integer answer.",
+            "answer": 77
+        },
+        {
+            "id": "joint-21",
+            "domain": "arithmetic",
+            "question": "Compute 67 + 19. Return only the integer answer.",
+            "answer": 86
+        },
+        {
+            "id": "joint-22",
+            "domain": "arithmetic",
+            "question": "Compute 104 + 38. Return only the integer answer.",
+            "answer": 142
+        },
+        {
+            "id": "joint-23",
+            "domain": "arithmetic",
+            "question": "Compute 141 + 10. Return only the integer answer.",
+            "answer": 151
+        },
+        {
+            "id": "joint-24",
+            "domain": "arithmetic",
+            "question": "Compute 178 + 29. Return only the integer answer.",
+            "answer": 207
+        },
+        {
+            "id": "joint-25",
+            "domain": "arithmetic",
+            "question": "Compute 215 + 48. Return only the integer answer.",
+            "answer": 263
+        },
+        {
+            "id": "joint-26",
+            "domain": "arithmetic",
+            "question": "Compute 32 + 20. Return only the integer answer.",
+            "answer": 52
+        },
+        {
+            "id": "joint-27",
+            "domain": "arithmetic",
+            "question": "Compute 69 + 39. Return only the integer answer.",
+            "answer": 108
+        },
+        {
+            "id": "joint-28",
+            "domain": "arithmetic",
+            "question": "Compute 106 + 11. Return only the integer answer.",
+            "answer": 117
+        },
+        {
+            "id": "joint-29",
+            "domain": "arithmetic",
+            "question": "Compute 143 + 30. Return only the integer answer.",
+            "answer": 173
+        },
+        {
+            "id": "joint-30",
+            "domain": "arithmetic",
+            "question": "Compute 180 + 49. Return only the integer answer.",
+            "answer": 229
+        },
+        {
+            "id": "joint-31",
+            "domain": "arithmetic",
+            "question": "Compute 217 + 21. Return only the integer answer.",
+            "answer": 238
+        },
+        {
+            "id": "joint-32",
+            "domain": "arithmetic",
+            "question": "Compute 34 + 40. Return only the integer answer.",
+            "answer": 74
+        }
+    ],
+    "anchor": [
+        {
+            "id": "anchor-01",
+            "domain": "arithmetic",
+            "question": "Compute 137 + 35. Return only the integer answer.",
+            "answer": 172
+        },
+        {
+            "id": "anchor-02",
+            "domain": "arithmetic",
+            "question": "Compute 174 + 7. Return only the integer answer.",
+            "answer": 181
+        },
+        {
+            "id": "anchor-03",
+            "domain": "arithmetic",
+            "question": "Compute 51 + 26. Return only the integer answer.",
+            "answer": 77
+        },
+        {
+            "id": "anchor-04",
+            "domain": "arithmetic",
+            "question": "Compute 88 + 45. Return only the integer answer.",
+            "answer": 133
+        }
+    ]
+}

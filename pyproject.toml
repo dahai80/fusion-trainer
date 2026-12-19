@@ -35,6 +35,7 @@ dependencies = [
     # workspace venv = editable install (source == lock), CI = explicit git
     # tag in the workflow. Min 0.9.0 = the version the workspace lock carries.
     "fusion-core>=0.9.0",
+    "fusion-harness>=0.60.1",
     # JSON schema validation (fusion-core dsl_schema dep)
     "jsonschema>=4.0.0",
     # Data processing

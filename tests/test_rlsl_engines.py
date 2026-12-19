@@ -448,6 +448,31 @@ class TestRLSLEngine:
             assert result["status"] == "completed"
             assert calls[0]["config"]["init_adapter_path"] == "/sft/adp"
 
+    def test_resolve_resume_rft_stages_init_adapter(self, tmp_path, monkeypatch):
+        checkpoint_dir = (
+            tmp_path
+            / ".fusion-mlx"
+            / "adapters"
+            / "test-model"
+            / "rft_resume"
+        )
+        checkpoint_dir.mkdir(parents=True)
+        checkpoint = checkpoint_dir / "000030_adapters.safetensors"
+        checkpoint.write_bytes(b"adapter weights")
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+        config = _make_config(
+            "grpo",
+            run_name="rft_resume",
+            grpo_backend="rft",
+            output_dir=str(tmp_path / "out"),
+        )
+        engine = RLSLEngine(config)
+        engine._resolve_rl_resume()
+        staged_dir = Path(config.rlsl.output_dir) / "resume_stage"
+        staged = staged_dir / "adapters.safetensors"
+        assert config.rlsl.init_adapter_path == str(staged_dir)
+        assert staged.read_bytes() == b"adapter weights"
+
     def test_run_orpo(self, monkeypatch):
         with tempfile.TemporaryDirectory() as tmpdir:
             data_path = Path(tmpdir) / "pref.jsonl"

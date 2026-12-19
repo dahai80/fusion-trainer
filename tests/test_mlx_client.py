@@ -24,6 +24,25 @@ class TestDefaultPort:
         assert _default_mlx_port() == 12000
 
 
+def test_loaded_model_verification_uses_residency_not_registration(monkeypatch):
+    client = MLXFineTuneClient(port=11434)
+    seen = []
+    monkeypatch.setattr(
+        client,
+        "_request",
+        lambda method, url, max_retries: seen.append((method, url))
+        or {"loaded_models": ["mlx-community--Qwen3.5-0.8B-MLX-8bit"]},
+    )
+    assert client.verify_model_loaded("mlx-community/Qwen3.5-0.8B-MLX-8bit")
+    assert seen == [("GET", "http://localhost:11434/props")]
+    try:
+        client.verify_model_loaded("mlx-community/Qwen3.5-9B-4bit")
+    except RuntimeError as exc:
+        assert "not loaded" in str(exc)
+    else:
+        raise AssertionError("registered-only model must be rejected")
+
+
 class TestAdminRouteHeader:
     def test_route_header_always_present(self):
         client = MLXFineTuneClient(port=11434)
@@ -301,3 +320,62 @@ def test_chat_completions_forwards_timeout():
     completions = client.chat_completions(model_id="m", messages=[], timeout=99)
     assert completions == ["pong"]
     assert captured["timeout"] == 99
+
+
+def test_chat_completions_forwards_adapter_path():
+    client = MLXFineTuneClient(port=11434)
+    captured = {}
+
+    class _FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {"choices": [{"message": {"content": "pong"}}], "usage": {}}
+
+        text = "{}"
+
+    class _FakeHttp:
+        def request(self, method, url, json=None, params=None, timeout=None):
+            captured["json"] = json
+            return _FakeResp()
+
+    client._http = _FakeHttp()
+    assert client.chat_completions("m", [], adapter_path="/a") == ["pong"]
+    assert captured["json"]["adapters"] == "/a"
+
+    captured.clear()
+    assert client.chat_completions("m", [], adapter_path="") == ["pong"]
+    assert "adapters" not in captured["json"]
+
+    captured.clear()
+    assert client.chat_completions("m", []) == ["pong"]
+    assert "adapters" not in captured["json"]
+
+
+def test_chat_completions_with_usage_forwards_adapter_path():
+    client = MLXFineTuneClient(port=11434)
+    captured = {}
+
+    class _FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "choices": [{"message": {"content": "pong"}}],
+                "usage": {"completion_tokens": 3},
+            }
+
+        text = "{}"
+
+    class _FakeHttp:
+        def request(self, method, url, json=None, params=None, timeout=None):
+            captured["json"] = json
+            return _FakeResp()
+
+    client._http = _FakeHttp()
+    completions, usage = client.chat_completions_with_usage(
+        "m", [], adapter_path="/a"
+    )
+    assert completions == ["pong"]
+    assert usage == {"completion_tokens": 3}
+    assert captured["json"]["adapters"] == "/a"

@@ -162,7 +162,14 @@ class GRPOTrainer:
 
         reward_trajectory: list[float] = []
         final_status = "completed"
+        final_reason = ""
         last_adapter = ""
+        parent_adapter_path = self.rlsl_cfg.init_adapter_path
+        reward_gates: list[dict[str, Any]] = []
+        iteration_adapters: list[dict[str, Any]] = []
+        sample_counts: list[int] = []
+        expected_sample_counts: list[int] = []
+        rollout_failures: list[int] = []
         # T7 (capability plan): reward-hacking detectors over the scored batches.
         from ..hacking_monitor import HackingMonitor
 
@@ -177,20 +184,62 @@ class GRPOTrainer:
             try:
                 _t_sample = time.monotonic()
                 self._rollout_completion_tokens = 0
-                samples = self._sample_and_score(dataset, g, mode, scale)
+                samples = self._sample_and_score(
+                    dataset, g, mode, scale, adapter_path=parent_adapter_path
+                )
                 _sample_sec = time.monotonic() - _t_sample
             except MLXFineTuneError as exc:
                 logger.error("GRPO iter %d sampling failed: %s", it, exc)
                 final_status = "failed"
                 break
+            sample_counts.append(len(samples))
+            expected_sample_counts.append(len(dataset) * g)
+            rollout_failures.append(getattr(self, "_rollout_generation_failures", 0))
             if not samples:
-                logger.warning("GRPO iter %d produced no scored samples", it)
-                continue
+                logger.error("GRPO iter %d produced no scored samples", it)
+                final_status = "failed"
+                final_reason = "no scored samples"
+                break
 
-            kept = self._select_top_k(samples, top_k)
+            if (
+                len(samples) != len(dataset) * g
+                or getattr(self, "_rollout_generation_failures", 0) != 0
+            ):
+                final_status = "failed"
+                final_reason = "incomplete rollout"
+                logger.error(
+                    "GRPO iter %d incomplete rollout: samples=%d expected=%d failures=%d",
+                    it,
+                    len(samples),
+                    len(dataset) * g,
+                    getattr(self, "_rollout_generation_failures", 0),
+                )
+                break
+
+            kept, reward_gate = select_top_k_gated(
+                samples,
+                top_k,
+                alpha=float(self.rlsl_cfg.reward_alpha),
+                seed=int(self.config.seed),
+            )
+            reward_gates.append({"iteration": it, **reward_gate})
             if not kept:
-                logger.warning("GRPO iter %d top-k selection empty", it)
-                continue
+                logger.warning(
+                    "RFT iter %d rejected by reward quality gate: %s",
+                    it,
+                    reward_gate.get("reason", ""),
+                )
+                final_status = "completed_rejected"
+                if last_adapter:
+                    final_status = "failed"
+                    final_reason = (
+                        "partial child chain rejected before atomic joint promotion"
+                    )
+                    last_adapter = ""
+                    logger.error(
+                        "RFT iter %d rejected after a child adapter was produced", it
+                    )
+                break
 
             staged = self._stage_sft(kept, it)
 
@@ -234,12 +283,39 @@ class GRPOTrainer:
             )
             print(f"      mean_reward={mean_r:.4f} kept={len(kept)}/{len(samples)}")
 
-            job_result = self._submit_sft_job(staged, it, len(kept))
-            if job_result["status"] != "completed":
-                final_status = job_result["status"]
+            job_result = self._submit_sft_job(
+                staged, it, len(kept), parent_adapter_path=parent_adapter_path
+            )
+            child_adapter = job_result.get("adapter_path", "")
+            chain_status = job_result["status"]
+            if chain_status == "completed" and not child_adapter:
+                chain_status = "failed"
+                job_result = {**job_result, "status": "failed"}
+                final_reason = "completed RFT job has no adapter path"
+                logger.error("RFT iter %d completed without an adapter path", it)
+            if (
+                chain_status == "completed"
+                and parent_adapter_path
+                and Path(child_adapter).resolve() == Path(parent_adapter_path).resolve()
+            ):
+                chain_status = "failed"
+                job_result = {**job_result, "status": "failed"}
+                final_reason = "child adapter path must differ from parent adapter path"
+                logger.error("RFT iter %d child path equals parent adapter path", it)
+            iteration_adapters.append(
+                {
+                    "iteration": it,
+                    "parent_adapter_path": parent_adapter_path,
+                    "adapter_path": child_adapter,
+                    "status": chain_status,
+                }
+            )
+            if chain_status != "completed":
+                final_status = chain_status
                 logger.error("GRPO iter %d SFT job %s", it, final_status)
                 break
-            last_adapter = job_result.get("adapter_path", "")
+            last_adapter = child_adapter
+            parent_adapter_path = child_adapter
             self._adapter_name = job_result.get("adapter_name", self._adapter_name)
 
         prom = monitor.prom_series()
@@ -252,6 +328,9 @@ class GRPOTrainer:
                 f"      Reward trajectory: {[round(r, 3) for r in reward_trajectory]}"
             )
             print(f"      Final adapter: {last_adapter}")
+        elif final_status == "completed_rejected":
+            logger.warning("RFT ended with rejected reward quality gate")
+            print("\n      RFT completed without update: reward quality gate rejected")
         else:
             logger.error("GRPO ended with status: %s", final_status)
             print(f"\n      ✗ GRPO failed: status={final_status}")
@@ -259,6 +338,7 @@ class GRPOTrainer:
         return {
             "status": final_status,
             "method": "grpo",
+            "backend": "rft",
             "iterations": iters,
             "num_prompts": len(dataset),
             "group_size": g,
@@ -266,6 +346,12 @@ class GRPOTrainer:
             "final_mean_reward": reward_trajectory[-1] if reward_trajectory else 0.0,
             "adapter_path": last_adapter,
             "adapter_name": self._adapter_name,
+            "reason": final_reason,
+            "reward_gates": reward_gates,
+            "iteration_adapters": iteration_adapters,
+            "sample_counts": sample_counts,
+            "expected_sample_counts": expected_sample_counts,
+            "rollout_failures": rollout_failures,
             "hacking_metrics": monitor.snapshot(),
             "note": "reward-filtered SFT approx (backend=rft); use grpo_backend=grpo for true policy-gradient",
         }
@@ -527,6 +613,7 @@ class GRPOTrainer:
         g: int,
         mode: str,
         scale: float,
+        adapter_path: str = "",
     ) -> list[dict[str, Any]]:
         """For each prompt, sample G completions and score them. Returns flat list.
 
@@ -544,6 +631,7 @@ class GRPOTrainer:
         out: list[dict[str, Any]] = []
         n_gen_failures = 0
         n_attempted = 0
+        self._rollout_generation_failures = 0
         last_err = ""
         for sample in dataset:
             prompt = sample.get("prompt", "")
@@ -551,7 +639,7 @@ class GRPOTrainer:
                 continue
             n_attempted += 1
             try:
-                completions = self._generate(prompt, g)
+                completions = self._generate(prompt, g, adapter_path=adapter_path)
             except MLXFineTuneError as exc:
                 n_gen_failures += 1
                 last_err = str(exc)
@@ -577,6 +665,7 @@ class GRPOTrainer:
                     }
                 )
         # All prompts attempted and every one failed to sample → fail visibly.
+        self._rollout_generation_failures = n_gen_failures
         if n_attempted > 0 and n_gen_failures == n_attempted:
             raise MLXFineTuneError(
                 f"GRPO sampling failed for all {n_attempted} prompts "
@@ -709,7 +798,7 @@ class GRPOTrainer:
             n_fail,
         )
 
-    def _generate(self, prompt: str, n: int) -> list[str]:
+    def _generate(self, prompt: str, n: int, adapter_path: str = "") -> list[str]:
         """Sample n completions via the pooled MLXFineTuneClient.
 
         P0-4 (round-3 audit): was a raw httpx.post reaching into private
@@ -732,6 +821,7 @@ class GRPOTrainer:
             temperature=float(self.rlsl_cfg.temperature),
             top_p=float(self.rlsl_cfg.top_p),
             max_tokens=int(self.rlsl_cfg.response_length),
+            adapter_path=adapter_path,
         )
         # P2-5: accumulate server-reported completion tokens for the rollout
         # tok/s headline metric. Fails soft — usage may be absent on older
@@ -834,13 +924,14 @@ class GRPOTrainer:
         dataset_dir: str,
         iteration: int,
         kept_count: int,
+        parent_adapter_path: str = "",
     ) -> dict[str, Any]:
         """Submit a LoRA fine-tune job on the reward-filtered data and poll to completion."""
         adapter_name = f"grpo_iter_{iteration}_{self._run_suffix}"
         cfg = {
             "fine_tune_type": "lora",
-            "lora_rank": 16,
-            "lora_alpha": 32.0,
+            "lora_rank": int(self.config.sft.lora_rank),
+            "lora_alpha": float(self.config.sft.lora_alpha),
             "optimizer": "adamw",
             "learning_rate": float(self.rlsl_cfg.learning_rate),
             "batch_size": int(self.rlsl_cfg.batch_size),
@@ -852,6 +943,8 @@ class GRPOTrainer:
             "mask_prompt": True,
             "seed": int(self.config.seed),
         }
+        if parent_adapter_path:
+            cfg["init_adapter_path"] = parent_adapter_path
         try:
             job = self._client.create_job(
                 model_id=self._model,

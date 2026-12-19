@@ -228,8 +228,8 @@ class RLSLEngine:
         """Resolve --resume: stage the newest checkpoint as init_adapter_path.
 
         Weight resume only (optimizer state is not persisted upstream).
-        DPO/ORPO consume init_adapter_path; GRPO has no upstream field and
-        warns loudly + starts fresh (fail-visible, not silent).
+        DPO/ORPO and the RFT approximation consume init_adapter_path; true
+        server-side GRPO warns loudly + starts fresh (fail-visible).
         """
         checkpoint = self._latest_checkpoint()
         if checkpoint is None:
@@ -245,15 +245,18 @@ class RLSLEngine:
         staged_dir.mkdir(parents=True, exist_ok=True)
         staged = staged_dir / "adapters.safetensors"
         shutil.copyfile(ckpt_path, staged)
-        if self.rlsl_cfg.method == "grpo":
+        if (
+            self.rlsl_cfg.method == "grpo"
+            and self.rlsl_cfg.grpo_backend == "grpo"
+        ):
             logger.warning(
-                "GRPO resume is not supported upstream (no init_adapter_path "
-                "field) — ignoring checkpoint %s (step %d), starting fresh",
+                "True GRPO resume is not supported upstream — ignoring "
+                "checkpoint %s (step %d), starting fresh",
                 ckpt_path,
                 step,
             )
             return
-        self.rlsl_cfg.init_adapter_path = str(staged)
+        self.rlsl_cfg.init_adapter_path = str(staged_dir)
         logger.info(
             "rlsl --resume: continuing from checkpoint step %d (%s)",
             step,

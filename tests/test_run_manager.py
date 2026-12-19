@@ -560,8 +560,10 @@ class TestRunQueue:
         import fusion_trainer.run_manager as rm_mod
 
         release = threading.Event()
+        waiting = threading.Event()
 
-        def _slow_wait(job_id, on_progress=None, **kw):
+        def _slow_wait(self, job_id, on_progress=None, **kw):
+            waiting.set()
             release.wait(timeout=15)
             return {"status": "completed", "adapter_path": _fake_adapter_dir(), "events": [], "error": ""}
 
@@ -571,15 +573,19 @@ class TestRunQueue:
             rm = RunManager(cache_path=tmp, model_hub_path=tmp, mlx_port=11999)
             cfg = _make_sft_config(tmp, dataset_path=_make_dataset_file(tmp))
             first = rm.start_sft(cfg)
-            second = rm.start_sft(cfg)
-            stopped = rm.stop_run(second["run_id"])
-            assert stopped["status"] == "cancelled"
-            release.set()
+            try:
+                assert waiting.wait(timeout=15)
+                second = rm.start_sft(cfg)
+                stopped = rm.stop_run(second["run_id"])
+                assert stopped["status"] == "cancelled"
+                assert rm._pending == []
+            finally:
+                release.set()
             _wait_terminal(rm, first["run_id"])
-            time.sleep(0.3)
-            # cancelled-while-queued run must stay terminal
+            thread = rm._runs[first["run_id"]]["thread"]
+            thread.join(timeout=15)
+            assert not thread.is_alive()
             assert rm.run_status(second["run_id"])["status"] == "cancelled"
-            assert rm._pending == []
 
     def test_info_reports_queue(self, tmp_path):
         with tempfile.TemporaryDirectory() as tmp:

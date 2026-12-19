@@ -1701,6 +1701,9 @@ flywheel_app = typer.Typer(
 )
 app.add_typer(datasets_app, name="datasets")
 app.add_typer(flywheel_app, name="flywheel")
+from .joint.cli import joint_app
+
+app.add_typer(joint_app, name="joint")
 tasks_app = typer.Typer(
     help="Office task registry: corpora, validator gate, synthesis (#120)"
 )
