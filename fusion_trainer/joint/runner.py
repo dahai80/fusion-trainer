@@ -173,12 +173,7 @@ class JointRunner:
     def _verify_model(self, model_id: str) -> None:
         if self.client is None:
             self.client = MLXFineTuneClient(port=self.resolved["mlx_port"])
-        models = self.client.list_models()
-        ids = {
-            item.get("id") for item in models.get("data", []) if isinstance(item, dict)
-        }
-        if model_id not in ids:
-            raise ValueError(f"requested base model is not loaded: {model_id}")
+        self.client.verify_model_loaded(model_id)
         logger.info("Verified loaded joint base model %s", model_id)
 
     def _run_round(self, round_number: int, state: dict) -> dict:

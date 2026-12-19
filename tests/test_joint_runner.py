@@ -22,6 +22,12 @@ class FakeClient:
         self.model_calls += 1
         return {"data": [{"id": self.model_id}]}
 
+    def verify_model_loaded(self, model_id):
+        self.model_calls += 1
+        if model_id != self.model_id:
+            raise ValueError(f"requested base model is not loaded: {model_id}")
+        return True
+
     def chat_completions(self, model_id, messages, **kwargs):
         self.score_calls.append(messages)
         left, right = messages[1]["content"].split("Compute ")[1].split(".")[0].split(" + ")

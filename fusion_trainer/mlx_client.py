@@ -350,6 +350,16 @@ class MLXFineTuneClient:
     def list_models(self) -> dict[str, Any]:
         return self.health()
 
+    def verify_model_loaded(self, model_id: str) -> bool:
+        result = self._request("GET", f"{self._base}/props", max_retries=1)
+        loaded_models = result.get("loaded_models")
+        if not isinstance(loaded_models, list):
+            raise MLXFineTuneError("props did not return loaded model identities")
+        if model_id not in loaded_models and model_id.replace("/", "--") not in loaded_models:
+            raise MLXFineTuneError(f"requested base model is not loaded: {model_id}")
+        logger.info("Verified loaded model %s", model_id)
+        return True
+
     def list_finetunable_models(self) -> list[dict[str, Any]]:
         # A8 note: read probe — fail fast (one attempt), no retried backoff.
         result = self._request(

@@ -24,6 +24,25 @@ class TestDefaultPort:
         assert _default_mlx_port() == 12000
 
 
+def test_loaded_model_verification_uses_residency_not_registration(monkeypatch):
+    client = MLXFineTuneClient(port=11434)
+    seen = []
+    monkeypatch.setattr(
+        client,
+        "_request",
+        lambda method, url, max_retries: seen.append((method, url))
+        or {"loaded_models": ["mlx-community--Qwen3.5-0.8B-MLX-8bit"]},
+    )
+    assert client.verify_model_loaded("mlx-community/Qwen3.5-0.8B-MLX-8bit")
+    assert seen == [("GET", "http://localhost:11434/props")]
+    try:
+        client.verify_model_loaded("mlx-community/Qwen3.5-9B-4bit")
+    except RuntimeError as exc:
+        assert "not loaded" in str(exc)
+    else:
+        raise AssertionError("registered-only model must be rejected")
+
+
 class TestAdminRouteHeader:
     def test_route_header_always_present(self):
         client = MLXFineTuneClient(port=11434)
