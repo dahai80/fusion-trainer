@@ -932,6 +932,7 @@ class GRPOTrainer:
             "fine_tune_type": "lora",
             "lora_rank": int(self.config.sft.lora_rank),
             "lora_alpha": float(self.config.sft.lora_alpha),
+            "lora_dropout": float(self.config.sft.lora_dropout),
             "optimizer": "adamw",
             "learning_rate": float(self.rlsl_cfg.learning_rate),
             "batch_size": int(self.rlsl_cfg.batch_size),
@@ -945,6 +946,20 @@ class GRPOTrainer:
         }
         if parent_adapter_path:
             cfg["init_adapter_path"] = parent_adapter_path
+        # #199: honor SFT-config LoRA targeting on the RFT SFT stage
+        # (distillation runs through here). fusion-mlx #746 consumes
+        # lora_target_modules / weight_decay / max_grad_norm; defaults stay
+        # unsent to keep legacy payloads unchanged.
+        default_targets = ["q_proj", "v_proj", "k_proj", "o_proj"]
+        if (
+            self.config.sft.lora_target_modules
+            and self.config.sft.lora_target_modules != default_targets
+        ):
+            cfg["lora_target_modules"] = list(self.config.sft.lora_target_modules)
+        if self.config.sft.weight_decay != 0.01:
+            cfg["weight_decay"] = float(self.config.sft.weight_decay)
+        if self.config.sft.max_grad_norm != 1.0:
+            cfg["max_grad_norm"] = float(self.config.sft.max_grad_norm)
         try:
             job = self._client.create_job(
                 model_id=self._model,

@@ -606,6 +606,40 @@ class TestRFTParentChain:
         assert result["status"] == "completed_rejected"
         assert captured["alpha"] == 0.2
 
+    def test_sft_config_wires_lora_targets_and_optimizer(self, monkeypatch, tmp_path):
+        # #199: distill/RFT SFT stage must forward non-default LoRA targets
+        # and optimizer fields (fusion-mlx #746); defaults stay unsent.
+        captured = []
+
+        class FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def create_job(self, **kwargs):
+                captured.append(kwargs)
+                return {"job_id": "job-0"}
+
+            def wait_for_job(self, *args, **kwargs):
+                return {"status": "completed", "adapter_path": "/fake/child"}
+
+        monkeypatch.setattr("fusion_trainer.rlsl.grpo.MLXFineTuneClient", FakeClient)
+        cfg = self._config(tmp_path)
+        trainer = GRPOTrainer(cfg)
+        trainer._submit_sft_job("/fake/staged", 0, 8)
+        assert "lora_target_modules" not in captured[0]["config"]
+        assert "weight_decay" not in captured[0]["config"]
+        assert "max_grad_norm" not in captured[0]["config"]
+
+        targets = ["q_proj", "v_proj", "gate_proj", "up_proj", "down_proj", "experts"]
+        cfg.sft.lora_target_modules = targets
+        cfg.sft.weight_decay = 0.05
+        cfg.sft.max_grad_norm = 0.5
+        trainer._submit_sft_job("/fake/staged", 1, 8)
+        assert captured[1]["config"]["lora_target_modules"] == targets
+        assert captured[1]["config"]["weight_decay"] == 0.05
+        assert captured[1]["config"]["max_grad_norm"] == 0.5
+        assert captured[1]["config"]["lora_dropout"] == cfg.sft.lora_dropout
+
     def test_sft_config_uses_configured_lora_shape(self, monkeypatch, tmp_path):
         captured = []
 

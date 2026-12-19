@@ -314,40 +314,10 @@ class SFTTrainer:
 
         # A7: fusion-mlx FineTuneConfig accepts ONLY its declared fields
         # (FineTuneConfig(**body) raises TypeError on unknown keys → 400).
-        # Confirmed supported: lr_schedule (dict), quant_bits. NOT supported
-        # (upstream has no field): lora_target_modules (only lora_layers count),
-        # weight_decay, max_grad_norm. The old code silently dropped ALL of
-        # these. Now: lr_schedule + quant_bits are wired through; the
-        # unsupported three warn LOUDLY when the user set a non-default value
-        # (fail-visible, never silent drop) — upstream issues filed.
-        unsupported_warned: list[str] = []
-        if (
-            self.sft_cfg.lora_target_modules
-            and self.sft_cfg.lora_target_modules
-            not in (["q_proj", "v_proj", "k_proj", "o_proj"],)
-        ):
-            unsupported_warned.append(
-                f"lora_target_modules={self.sft_cfg.lora_target_modules} "
-                "(fusion-mlx only supports a layer COUNT via lora_layers, "
-                "not per-module targeting — ignored)"
-            )
-        if self.sft_cfg.weight_decay != 0.01:
-            unsupported_warned.append(
-                f"weight_decay={self.sft_cfg.weight_decay} "
-                "(fusion-mlx optimizer_config is empty — ignored)"
-            )
-        if self.sft_cfg.max_grad_norm != 1.0:
-            unsupported_warned.append(
-                f"max_grad_norm={self.sft_cfg.max_grad_norm} "
-                "(fusion-mlx has no gradient-clip field — ignored)"
-            )
-        for msg in unsupported_warned:
-            logger.warning(
-                "SFT config field not consumed by fusion-mlx: %s. "
-                "Training proceeds with fusion-mlx defaults for this field. "
-                "Upstream support tracked in fusion-mlx issues.",
-                msg,
-            )
+        # Confirmed supported: lr_schedule (dict), quant_bits,
+        # lora_target_modules + weight_decay + max_grad_norm (fusion-mlx
+        # #746, all three wired below). Keep this comment honest: a field
+        # sent without upstream support is a 400, not a silent drop.
 
         lr_schedule = self._build_lr_schedule(iters)
 
@@ -383,6 +353,23 @@ class SFTTrainer:
             cfg["lora_alpha"] = self._lora_cfg.alpha
             cfg["lora_dropout"] = self._lora_cfg.dropout
             cfg["lora_layers"] = 16
+            # #199: per-module LoRA targeting (fusion-mlx #746). Non-default
+            # module sets must reach the engine — attention-only LoRA on MoE
+            # students leaves the expert stack frozen (LoRA Without Regret).
+            # The default attention set stays unsent to preserve prior
+            # engine-side behavior (all linears in top lora_layers).
+            default_targets = ["q_proj", "v_proj", "k_proj", "o_proj"]
+            if (
+                self.sft_cfg.lora_target_modules
+                and self.sft_cfg.lora_target_modules != default_targets
+            ):
+                cfg["lora_target_modules"] = list(self.sft_cfg.lora_target_modules)
+        # fusion-mlx #746: optimizer weight decay + global grad-norm clip.
+        # Sent only when non-default so existing job payloads are unchanged.
+        if self.sft_cfg.weight_decay != 0.01:
+            cfg["weight_decay"] = float(self.sft_cfg.weight_decay)
+        if self.sft_cfg.max_grad_norm != 1.0:
+            cfg["max_grad_norm"] = float(self.sft_cfg.max_grad_norm)
         # A7: pass the lr_schedule dict (warmup + cosine/linear) through to
         # fusion-mlx's build_schedule. Was previously dropped → no warmup, no
         # decay despite the preset specifying warmup_steps/lr_scheduler.

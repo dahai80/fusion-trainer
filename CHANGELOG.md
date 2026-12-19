@@ -14,6 +14,11 @@ source_of_truth:
   - CHANGELOG.md
 ---
 
+## v1.0.0rc72 (2026-12-19)
+
+- feat: all-layer LoRA targeting for SFT + on-policy distillation (#199) — `ft sft`/`ft distill --lora-target-modules` (comma-separated, flag > preset > YAML), `ft distill --config` YAML extras via the shared `_apply_extras` path, named preset `sft_all_linear_lora`; non-default `lora_target_modules` / `weight_decay` / `max_grad_norm` now forwarded to fusion-mlx (#746) on the direct SFT path and the RFT/distill SFT stage instead of warn-dropped; defaults stay unsent (legacy payloads unchanged); RFT SFT stage also honors configured lora_dropout
+- feat: reversible joint prompt + adapter optimization (PR #200) — `ft joint validate/run` alternates adapter-bound prompt optimization with incumbent-parent reward-filtered SFT; complete rollout accounting, RFT reward-quality gate, paired joint continuous promotion + per-domain anchor checks; committed vs completed rounds persisted separately, resume identities validated before model calls, pinned model load verified via `/props.loaded_models`; fail-closed and reversible (real-model smoke ended `completed_rejected`, no improvement claimed)
+
 ## v1.0.0rc71 (2026-12-19)
 
 - feat: durable run records for delegated fine-tune jobs (#196) — `run_record.json` persists launch/progress/terminal with UTC timestamps, preserved engine responses and verified adapter evidence; every terminal path explicit (cancelled vs interrupted vs failed); adapter weights required before completion (`incomplete` fail-closed); `reconcile_with_engine()` fixes stale running markers; CLI + nightly flywheel fail closed on incomplete terminal evidence
