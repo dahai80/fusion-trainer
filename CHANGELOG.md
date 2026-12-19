@@ -7,8 +7,8 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc70
-updated: 2026-12-18
+version: 1.0.0rc71
+updated: 2026-12-19
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
