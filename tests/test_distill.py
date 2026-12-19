@@ -200,12 +200,21 @@ class TestDistillCLI:
 
         from fusion_trainer.cli import app
 
-        # Wide terminal: narrow CI TTYs wrap long flag help text mid-token.
-        r = CliRunner().invoke(app, ["distill", "--help"], terminal_width=250)
+        r = CliRunner().invoke(app, ["distill", "--help"])
         assert r.exit_code == 0
         assert "on-policy distillation" in r.output.lower()
-        assert "--lora-target-modules" in r.output
-        assert "--config" in r.output
+
+    def test_new_options_registered(self):
+        # #199: assert on the signature, not rendered help — rich/typer
+        # versions differ between local and CI and wrap help text mid-token.
+        import inspect
+
+        from fusion_trainer.cli import distill
+
+        params = inspect.signature(distill).parameters
+        assert "lora_target_modules" in params
+        assert "config" in params
+        assert params["lora_target_modules"].default.default == ""
 
     def _invoke(self, monkeypatch, tmp_path, extra_args):
         import json
