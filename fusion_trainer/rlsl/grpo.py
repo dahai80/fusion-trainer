@@ -201,8 +201,26 @@ class GRPOTrainer:
                 final_reason = "no scored samples"
                 break
 
+            if (
+                len(samples) != len(dataset) * g
+                or getattr(self, "_rollout_generation_failures", 0) != 0
+            ):
+                final_status = "failed"
+                final_reason = "incomplete rollout"
+                logger.error(
+                    "GRPO iter %d incomplete rollout: samples=%d expected=%d failures=%d",
+                    it,
+                    len(samples),
+                    len(dataset) * g,
+                    getattr(self, "_rollout_generation_failures", 0),
+                )
+                break
+
             kept, reward_gate = select_top_k_gated(
-                samples, top_k, alpha=0.05, seed=int(self.config.seed)
+                samples,
+                top_k,
+                alpha=float(self.rlsl_cfg.reward_alpha),
+                seed=int(self.config.seed),
             )
             reward_gates.append({"iteration": it, **reward_gate})
             if not kept:
@@ -214,9 +232,13 @@ class GRPOTrainer:
                 final_status = "completed_rejected"
                 if last_adapter:
                     final_status = "failed"
-                    final_reason = "partial child chain rejected before atomic joint promotion"
+                    final_reason = (
+                        "partial child chain rejected before atomic joint promotion"
+                    )
                     last_adapter = ""
-                    logger.error("RFT iter %d rejected after a child adapter was produced", it)
+                    logger.error(
+                        "RFT iter %d rejected after a child adapter was produced", it
+                    )
                 break
 
             staged = self._stage_sft(kept, it)

@@ -14,9 +14,12 @@ class JointEvaluationError(RuntimeError):
 
 
 class JointEvaluator:
-    def __init__(self, client: Any, spec: dict):
+    def __init__(self, client: Any, spec: dict, *, max_tokens: int | None = None):
         self.client = client
         self.spec = spec
+        self.max_tokens = (
+            spec["evaluation"]["max_tokens"] if max_tokens is None else max_tokens
+        )
 
     def score_pair(self, prompt: str, adapter_path: str, fixtures: list[dict]) -> dict:
         if not prompt.strip():
@@ -66,7 +69,7 @@ class JointEvaluator:
                 n=1,
                 temperature=settings["temperature"],
                 top_p=settings["top_p"],
-                max_tokens=settings["max_tokens"],
+                max_tokens=self.max_tokens,
                 adapter_path=adapter_path,
             )
         except Exception as exc:

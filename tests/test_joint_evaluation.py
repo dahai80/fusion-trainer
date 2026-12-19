@@ -137,6 +137,17 @@ def pair(prompt, adapter):
     return {"prompt": prompt, "adapter_path": adapter}
 
 
+def test_prompt_scorer_budget_override_does_not_change_joint_default():
+    prompt_client = FakeClient([["5"]])
+    JointEvaluator(prompt_client, spec(), max_tokens=32).score_pair(
+        "prompt", "", [fixture()]
+    )
+    joint_client = FakeClient([["5"]])
+    JointEvaluator(joint_client, spec()).score_pair("prompt", "", [fixture()])
+    assert prompt_client.calls[0]["max_tokens"] == 32
+    assert joint_client.calls[0]["max_tokens"] == 96
+
+
 def test_evaluate_round_promotes_only_paired_positive_significant_candidate():
     def completions(call, request, correct):
         if call > 64:

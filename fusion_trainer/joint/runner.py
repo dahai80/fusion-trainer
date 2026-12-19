@@ -93,7 +93,7 @@ class JointRunner:
             self._require_adapter_execution_identity(
                 state["incumbent"].get("adapter_path", "")
             )
-            accepted = previous_status == "completed_accepted"
+            accepted = state["committed_round"] > 0
             for round_number in range(first_round, self.resolved["rounds"] + 1):
                 try:
                     outcome = self._run_round(round_number, state)
@@ -358,6 +358,7 @@ class JointRunner:
         config.rlsl.top_p = settings["top_p"]
         config.rlsl.sandbox_mode = settings["reward_mode"]
         config.rlsl.reward_scale = settings["reward_scale"]
+        config.rlsl.reward_alpha = settings["reward_alpha"]
         config.rlsl.init_adapter_path = adapter_path
         config.rlsl.run_name = f"{self.resolved['experiment_id']}-r{round_number:04d}"
         config.rlsl.output_dir = str(round_dir / "rft")

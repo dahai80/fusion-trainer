@@ -395,6 +395,9 @@ class RLSLConfig:
     reward_scale: float = 1.0
     """Multiplier applied to raw sandbox reward before ranking."""
 
+    reward_alpha: float = 0.05
+    """Significance threshold for the RFT reward quality gate."""
+
     # Training
     batch_size: int = 1
     learning_rate: float = 5e-6

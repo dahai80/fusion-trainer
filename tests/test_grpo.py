@@ -550,6 +550,62 @@ class TestRFTParentChain:
             == "partial child chain rejected before atomic joint promotion"
         )
 
+    def test_partial_rollout_fails_before_reward_gate_and_sft(
+        self, monkeypatch, tmp_path
+    ):
+        calls = self._patch_rft(monkeypatch, ["<answer>5</answer>"])
+
+        def fake_sample(self, dataset, group_size, mode, scale, adapter_path=""):
+            self._rollout_generation_failures = 1
+            return [
+                {
+                    "prompt": item["prompt"],
+                    "completion": "<answer>5</answer>",
+                    "reward": 1.0,
+                    "advantage": 1.0,
+                    "sample": item,
+                }
+                for item in dataset
+            ]
+
+        monkeypatch.setattr(GRPOTrainer, "_sample_and_score", fake_sample)
+        monkeypatch.setattr(
+            "fusion_trainer.rlsl.grpo.select_top_k_gated",
+            lambda *args, **kwargs: pytest.fail(
+                "incomplete rollout must not reach the reward gate"
+            ),
+        )
+        result = GRPOTrainer(self._config(tmp_path)).train(
+            [{"prompt": f"2+{i}=?", "answer": "5"} for i in range(8)]
+        )
+        assert result["status"] == "failed"
+        assert result["reason"] == "incomplete rollout"
+        assert result["sample_counts"] == [8]
+        assert result["expected_sample_counts"] == [32]
+        assert result["rollout_failures"] == [1]
+        assert result["adapter_path"] == ""
+        assert calls["stage"] == []
+        assert calls["sft"] == []
+
+    def test_reward_quality_gate_uses_configured_alpha(self, monkeypatch, tmp_path):
+        self._patch_rft(
+            monkeypatch,
+            ["<answer>5</answer>", "<answer>5</answer>", "wrong", "wrong"],
+        )
+        captured = {}
+
+        def fake_gate(samples, top_k, *, alpha, seed):
+            captured["alpha"] = alpha
+            return [], {"usable": False, "reason": "captured"}
+
+        monkeypatch.setattr("fusion_trainer.rlsl.grpo.select_top_k_gated", fake_gate)
+        cfg = self._config(tmp_path, reward_alpha=0.2)
+        result = GRPOTrainer(cfg).train(
+            [{"prompt": f"2+{i}=?", "answer": "5"} for i in range(8)]
+        )
+        assert result["status"] == "completed_rejected"
+        assert captured["alpha"] == 0.2
+
     def test_sft_config_uses_configured_lora_shape(self, monkeypatch, tmp_path):
         captured = []
 

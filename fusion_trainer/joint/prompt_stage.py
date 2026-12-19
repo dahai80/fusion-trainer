@@ -23,8 +23,10 @@ class PromptStage:
         self.spec = spec
         self.incumbent = incumbent
         self.adapter_path = incumbent["adapter_path"]
-        self.evaluator = JointEvaluator(client, spec)
         self.settings = spec["prompt"]
+        self.evaluator = JointEvaluator(
+            client, spec, max_tokens=self.settings["scorer_max_tokens"]
+        )
         self._evidence: dict[str, list[str]] = {}
 
     def score(self, prompt: str, fixture: dict) -> float:
@@ -105,6 +107,13 @@ def run_prompt_stage(client: Any, spec: dict, incumbent: dict) -> dict:
     if not result["final_prompt"].strip():
         raise JointEvaluationError("prompt kernel returned an empty prompt")
     result["prompt"] = result["final_prompt"]
+    if (
+        any(verdict.get("underpowered") for verdict in result.get("rounds", []))
+        and result["prompt"] != incumbent["prompt"]
+    ):
+        raise JointEvaluationError(
+            "underpowered prompt candidate replaced the incumbent"
+        )
     if result["keeps"] == 0 and result["prompt"] != incumbent["prompt"]:
         raise JointEvaluationError("unkept prompt candidate replaced the incumbent")
     if result["keeps"] == 0:

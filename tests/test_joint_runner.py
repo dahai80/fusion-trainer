@@ -387,6 +387,38 @@ def test_failed_round_is_persisted_and_retried_on_resume(tmp_path, monkeypatch):
     assert len(prompts) == 1
 
 
+def test_resume_preserves_prior_acceptance_after_failed_then_rejected_round(
+    tmp_path, monkeypatch
+):
+    spec_path = configured(tmp_path, monkeypatch, rounds=2)
+    install_stages(monkeypatch, [True, False])
+    runner = JointRunner(
+        spec_path, tmp_path / "out", client=FakeClient(raw_model(spec_path))
+    )
+    original = JointRunner._run_round
+
+    def fail_second_round(self, round_number, state):
+        if round_number == 2:
+            raise JointEvaluationError("round two offline")
+        return original(self, round_number, state)
+
+    monkeypatch.setattr(JointRunner, "_run_round", fail_second_round)
+    with pytest.raises(JointEvaluationError, match="round two offline"):
+        runner.run(approve_real_model=True, expected_model_id=raw_model(spec_path))
+    failed = json.loads((tmp_path / "out/state.json").read_text())
+    assert failed["committed_round"] == 1
+    assert failed["rounds_completed"] == 1
+    assert failed["status"] == "failed"
+    monkeypatch.setattr(JointRunner, "_run_round", original)
+    resumed = runner.run(
+        resume=True, approve_real_model=True, expected_model_id=raw_model(spec_path)
+    )
+    assert resumed["status"] == "completed_accepted"
+    assert resumed["committed_round"] == 1
+    assert resumed["rounds_completed"] == 2
+    assert resumed["final_incumbent"]["prompt"] == "P1"
+
+
 def test_prompt_and_joint_failures_preserve_committed_state(tmp_path, monkeypatch):
     spec_path = configured(tmp_path, monkeypatch, rounds=1)
     install_stages(monkeypatch, [True])

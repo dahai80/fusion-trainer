@@ -79,7 +79,11 @@ def test_real_kernel_proposer_and_scorer_bind_round_adapter(monkeypatch):
     monkeypatch.setattr("fusion_trainer.joint.prompt_stage.evolve_prompt", recording)
     client = FakeClient()
     client.proposals = [[json.dumps({"prompt": "Return only the integer."})]]
-    result = run_prompt_stage(client, spec(), pair())
+    configured = spec()
+    assert configured["prompt"]["scorer_max_tokens"] == 96
+    assert configured["evaluation"]["max_tokens"] == 96
+    configured["prompt"]["scorer_max_tokens"] = 32
+    result = run_prompt_stage(client, configured, pair())
     assert result["prompt"] == "Return only the integer."
     assert result["keeps"] == 1
     assert calls[0]["rounds"] == 1
@@ -90,15 +94,19 @@ def test_real_kernel_proposer_and_scorer_bind_round_adapter(monkeypatch):
     assert calls[0]["min_pairs"] == 8
     assert calls[0]["seed"] == spec()["seed"]
     score_calls = [
-        call for call in client.calls if not call["messages"][0]["content"].startswith("Propose")
+        call
+        for call in client.calls
+        if not call["messages"][0]["content"].startswith("Propose")
     ]
     assert len(score_calls) == 16
     assert all(call["adapter_path"] == "/round/adapter" for call in score_calls)
     assert all(call["n"] == 1 for call in score_calls)
     assert all(call["temperature"] == 0.0 for call in score_calls)
-    assert all(call["max_tokens"] == 96 for call in score_calls)
+    assert all(call["max_tokens"] == 32 for call in score_calls)
     proposal = next(
-        call for call in client.calls if call["messages"][0]["content"].startswith("Propose")
+        call
+        for call in client.calls
+        if call["messages"][0]["content"].startswith("Propose")
     )
     assert proposal["adapter_path"] == "/round/adapter"
     assert proposal["max_tokens"] == 192
@@ -146,6 +154,27 @@ def test_malformed_or_failed_proposal_is_not_retained(proposal):
     client.proposals = [proposal]
     with pytest.raises(JointEvaluationError):
         run_prompt_stage(client, spec(), pair())
+
+
+def test_underpowered_kernel_result_cannot_replace_incumbent(monkeypatch):
+    incumbent = pair()
+    monkeypatch.setattr(
+        "fusion_trainer.joint.prompt_stage.evolve_prompt",
+        lambda **kwargs: {
+            "final_prompt": "Unproven replacement",
+            "keeps": 1,
+            "rounds": [
+                {
+                    "kept": True,
+                    "verdict": "keep",
+                    "verdict_class": "reject",
+                    "underpowered": True,
+                }
+            ],
+        },
+    )
+    with pytest.raises(JointEvaluationError, match="underpowered"):
+        run_prompt_stage(FakeClient(), spec(), incumbent)
 
 
 def test_scorer_failure_rejects_instead_of_excluding_fixture():
