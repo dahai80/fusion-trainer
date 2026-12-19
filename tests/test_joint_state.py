@@ -1,0 +1,108 @@
+import copy
+import hashlib
+import json
+
+import pytest
+
+from fusion_trainer.joint.state import (
+    adapter_weight_sha256,
+    validate_resume_state,
+    validate_state,
+    write_json_atomic,
+)
+
+
+def test_atomic_write_replaces_complete_json(tmp_path):
+    path = tmp_path / "state.json"
+    write_json_atomic(path, {"round": 0})
+    write_json_atomic(path, {"round": 1, "prompt": "new"})
+    assert json.loads(path.read_text()) == {"round": 1, "prompt": "new"}
+    assert not (tmp_path / "state.json.tmp").exists()
+
+
+def test_adapter_weight_hash(tmp_path):
+    adapter = tmp_path / "adapter"
+    adapter.mkdir(exist_ok=True)
+    (adapter / "adapters.safetensors").write_bytes(b"weights")
+    assert adapter_weight_sha256("") == ""
+    assert adapter_weight_sha256(str(adapter)) == hashlib.sha256(b"weights").hexdigest()
+    with pytest.raises(ValueError, match="adapters.safetensors"):
+        adapter_weight_sha256(str(tmp_path / "missing"))
+
+
+def _state(tmp_path):
+    adapter = tmp_path / "adapter"
+    adapter.mkdir(exist_ok=True)
+    (adapter / "adapters.safetensors").write_bytes(b"weights")
+    return {
+        "committed_round": 1,
+        "base_model": "model",
+        "model_snapshot": "snapshot",
+        "source_spec_sha256": "spec",
+        "split_sha256": {"joint_select": "split"},
+        "incumbent": {
+            "prompt": "prompt",
+            "prompt_sha256": hashlib.sha256(b"prompt").hexdigest(),
+            "adapter_path": str(adapter),
+            "adapter_weight_sha256": adapter_weight_sha256(str(adapter)),
+        },
+        "anchor_levels": {"arithmetic": 0.5},
+    }
+
+
+def _resolved():
+    return {
+        "base_model": "model",
+        "model_snapshot": "snapshot",
+        "source_spec_sha256": "spec",
+        "split_sha256": {"joint_select": "split"},
+        "rounds": 2,
+    }
+
+
+def test_resume_accepts_exact_committed_state(tmp_path):
+    state = _state(tmp_path)
+    validate_resume_state(state, _resolved(), expected_next_round=2)
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["base_model", "model_snapshot", "source_spec_sha256", "split_sha256"],
+)
+def test_resume_rejects_identity_mismatch(tmp_path, field):
+    state = _state(tmp_path)
+    resolved = _resolved()
+    resolved[field] = "changed"
+    with pytest.raises(ValueError, match="resume"):
+        validate_resume_state(state, resolved, expected_next_round=2)
+
+
+def test_resume_rejects_prompt_and_adapter_changes(tmp_path):
+    state = _state(tmp_path)
+    state["incumbent"]["prompt"] = "changed"
+    with pytest.raises(ValueError, match="prompt"):
+        validate_resume_state(state, _resolved(), expected_next_round=2)
+    state = _state(tmp_path)
+    (tmp_path / "adapter" / "adapters.safetensors").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="adapter"):
+        validate_resume_state(state, _resolved(), expected_next_round=2)
+
+
+def test_resume_rejects_missing_weights_wrong_round_and_exhaustion(tmp_path):
+    state = _state(tmp_path)
+    (tmp_path / "adapter" / "adapters.safetensors").unlink()
+    with pytest.raises(ValueError, match="adapters.safetensors"):
+        validate_resume_state(state, _resolved(), expected_next_round=2)
+    with pytest.raises(ValueError, match="next round"):
+        validate_resume_state(_state(tmp_path), _resolved(), expected_next_round=1)
+    resolved = _resolved()
+    resolved["rounds"] = 1
+    with pytest.raises(ValueError, match="exhausted"):
+        validate_resume_state(_state(tmp_path), resolved, expected_next_round=2)
+
+
+def test_state_rejects_parent_equal_to_candidate(tmp_path):
+    state = _state(tmp_path)
+    candidate = copy.deepcopy(state["incumbent"])
+    with pytest.raises(ValueError, match="distinct"):
+        validate_state(state, candidate=candidate)
