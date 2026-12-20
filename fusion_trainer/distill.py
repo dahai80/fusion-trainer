@@ -121,7 +121,7 @@ class OnPolicyDistiller:
         """Run the distillation loop; returns the GRPOTrainer summary."""
         rlsl = RLSLConfig(
             method="grpo",
-            grpo_backend="rft",
+            grpo_backend=self.config.rlsl.grpo_backend or "rft",
             sandbox_mode="auto",
             teacher_model=self.config.rlsl.teacher_model,
             group_size=max(2, int(self.config.rlsl.group_size)),
