@@ -574,12 +574,12 @@ class MLXFineTuneClient:
         if adapter_path:
             body["adapters"] = adapter_path
             # fusion-mlx#2018 defense in depth: pin the adapter content
-            # digest on the call itself. A #2024-era server 409s if the
-            # resident bytes differ; older servers ignore the field, so
-            # the pre-execution verifier gate stays the primary control.
-            body["execution_identity"] = {
-                "expected_adapter_sha256": _adapter_weights_digest(adapter_path)
-            }
+            # digest on the call itself via the flat expected_* fields
+            # (the nested execution_identity key is response-only). A
+            # #2024-era server 409s if the resident bytes differ; older
+            # servers drop the extra field, so the pre-execution verifier
+            # gate stays the primary control.
+            body["expected_adapter_sha256"] = _adapter_weights_digest(adapter_path)
         # Sampling is a single user-facing call (not a long poll), but a
         # transient 5xx should still retry a couple times before failing the
         # GRPO iteration. max_retries=3 balances responsiveness vs resilience.

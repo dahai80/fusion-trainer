@@ -366,9 +366,9 @@ def test_chat_completions_forwards_adapter_path(tmp_path):
     client._http = _FakeHttp()
     assert client.chat_completions("m", [], adapter_path=str(adapter_dir)) == ["pong"]
     assert captured["json"]["adapters"] == str(adapter_dir)
-    assert captured["json"]["execution_identity"] == {
-        "expected_adapter_sha256": hashlib.sha256(b"weights").hexdigest()
-    }
+    assert captured["json"]["expected_adapter_sha256"] == (
+        hashlib.sha256(b"weights").hexdigest()
+    )
 
     captured.clear()
     assert client.chat_completions("m", [], adapter_path="") == ["pong"]
@@ -409,9 +409,9 @@ def test_chat_completions_with_usage_forwards_adapter_path(tmp_path):
     assert completions == ["pong"]
     assert usage == {"completion_tokens": 3}
     assert captured["json"]["adapters"] == str(adapter_dir)
-    assert captured["json"]["execution_identity"] == {
-        "expected_adapter_sha256": hashlib.sha256(b"weights").hexdigest()
-    }
+    assert captured["json"]["expected_adapter_sha256"] == (
+        hashlib.sha256(b"weights").hexdigest()
+    )
 
 
 class TestVerifyAdapterExecutionIdentity:
@@ -612,7 +612,8 @@ class TestAdapterChatIdentityPin:
             "base", [{"role": "user", "content": "hi"}], adapter_path=str(adapter_dir)
         )
         assert seen["body"]["adapters"] == str(adapter_dir)
-        assert seen["body"]["execution_identity"] == {"expected_adapter_sha256": digest}
+        assert seen["body"]["expected_adapter_sha256"] == digest
+        assert "execution_identity" not in seen["body"]
 
     def test_base_only_chat_carries_no_pin(self, monkeypatch, tmp_path):
         client = self._client(monkeypatch, tmp_path)
