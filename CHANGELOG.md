@@ -7,12 +7,18 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc72
-updated: 2026-12-19
+version: 1.0.0rc73
+updated: 2026-12-21
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
+
+## v1.0.0rc73 (2026-12-21)
+
+- fix: configurable RFT rollout resilience (#203, PR #207) — `--request-timeout` / `FUSION_TRAINER_REQUEST_TIMEOUT` / `rlsl.request_timeout`; `--on-rollout-failure abort|retry|skip` with fail-closed default, one retry per failed prompt, and strict-majority partial-rollout continuation; explicit result evidence and true-GRPO fail-fast for unsupported policies
+- feat: adapter execution identity verification (PR #204) — verified adapter SHA-256 against the resident base before execution, adapter digest pinning on adapter-bearing chat calls, and fail-closed handling for digest mismatch, active leases, or unsupported engines
+- fix: honor `--grpo-backend` and `rlsl.grpo_backend` in `ft distill` (#205, PR #206) — CLI/YAML true-GRPO selection survives distiller config reconstruction instead of being forced back to RFT
 
 ## v1.0.0rc72 (2026-12-19)
 
