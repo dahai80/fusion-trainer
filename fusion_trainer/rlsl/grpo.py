@@ -134,6 +134,12 @@ class GRPOTrainer:
         backend = self.rlsl_cfg.grpo_backend
         logger.info("GRPO backend=%s", backend)
         if backend == "grpo":
+            failure_policy = str(getattr(self.rlsl_cfg, "on_rollout_failure", "abort"))
+            if failure_policy != "abort":
+                raise ValueError(
+                    "on_rollout_failure=retry/skip is only supported by "
+                    "grpo_backend=rft; true GRPO sampling is owned by fusion-mlx"
+                )
             return self._run_true_grpo(dataset)
 
         g = max(2, int(self.rlsl_cfg.group_size))
@@ -170,6 +176,9 @@ class GRPOTrainer:
         sample_counts: list[int] = []
         expected_sample_counts: list[int] = []
         rollout_failures: list[int] = []
+        rollout_retries: list[int] = []
+        rollout_success_ratios: list[float] = []
+        partial_rollout = False
         # T7 (capability plan): reward-hacking detectors over the scored batches.
         from ..hacking_monitor import HackingMonitor
 
@@ -195,6 +204,10 @@ class GRPOTrainer:
             sample_counts.append(len(samples))
             expected_sample_counts.append(len(dataset) * g)
             rollout_failures.append(getattr(self, "_rollout_generation_failures", 0))
+            rollout_retries.append(getattr(self, "_rollout_retries", 0))
+            expected_count = len(dataset) * g
+            success_ratio = len(samples) / expected_count if expected_count else 0.0
+            rollout_success_ratios.append(round(success_ratio, 6))
             if not samples:
                 logger.error("GRPO iter %d produced no scored samples", it)
                 final_status = "failed"
@@ -205,16 +218,32 @@ class GRPOTrainer:
                 len(samples) != len(dataset) * g
                 or getattr(self, "_rollout_generation_failures", 0) != 0
             ):
-                final_status = "failed"
-                final_reason = "incomplete rollout"
-                logger.error(
-                    "GRPO iter %d incomplete rollout: samples=%d expected=%d failures=%d",
-                    it,
-                    len(samples),
-                    len(dataset) * g,
-                    getattr(self, "_rollout_generation_failures", 0),
+                failure_policy = str(
+                    getattr(self.rlsl_cfg, "on_rollout_failure", "abort")
                 )
-                break
+                if failure_policy == "skip" and len(samples) > len(dataset) * g / 2:
+                    partial_rollout = True
+                    logger.warning(
+                        "GRPO iter %d continuing with partial rollout: "
+                        "samples=%d expected=%d failures=%d policy=skip",
+                        it,
+                        len(samples),
+                        len(dataset) * g,
+                        getattr(self, "_rollout_generation_failures", 0),
+                    )
+                else:
+                    final_status = "failed"
+                    final_reason = "incomplete rollout"
+                    logger.error(
+                        "GRPO iter %d incomplete rollout: samples=%d "
+                        "expected=%d failures=%d policy=%s",
+                        it,
+                        len(samples),
+                        len(dataset) * g,
+                        getattr(self, "_rollout_generation_failures", 0),
+                        failure_policy,
+                    )
+                    break
 
             kept, reward_gate = select_top_k_gated(
                 samples,
@@ -352,6 +381,12 @@ class GRPOTrainer:
             "sample_counts": sample_counts,
             "expected_sample_counts": expected_sample_counts,
             "rollout_failures": rollout_failures,
+            "rollout_retries": rollout_retries,
+            "rollout_success_ratios": rollout_success_ratios,
+            "partial_rollout": partial_rollout,
+            "on_rollout_failure": str(
+                getattr(self.rlsl_cfg, "on_rollout_failure", "abort")
+            ),
             "hacking_metrics": monitor.snapshot(),
             "note": "reward-filtered SFT approx (backend=rft); use grpo_backend=grpo for true policy-gradient",
         }
@@ -631,19 +666,33 @@ class GRPOTrainer:
         out: list[dict[str, Any]] = []
         n_gen_failures = 0
         n_attempted = 0
+        n_retries = 0
         self._rollout_generation_failures = 0
+        self._rollout_retries = 0
         last_err = ""
+        failure_policy = str(getattr(self.rlsl_cfg, "on_rollout_failure", "abort"))
         for sample in dataset:
             prompt = sample.get("prompt", "")
             if not prompt:
                 continue
             n_attempted += 1
-            try:
-                completions = self._generate(prompt, g, adapter_path=adapter_path)
-            except MLXFineTuneError as exc:
-                n_gen_failures += 1
-                last_err = str(exc)
-                logger.warning("GRPO sample failed for prompt: %s", exc)
+            generation_failed = False
+            for attempt in range(2 if failure_policy == "retry" else 1):
+                try:
+                    completions = self._generate(prompt, g, adapter_path=adapter_path)
+                    break
+                except MLXFineTuneError as exc:
+                    last_err = str(exc)
+                    if attempt == 0 and failure_policy == "retry":
+                        n_retries += 1
+                        logger.warning(
+                            "GRPO sample failed; retrying prompt once: %s", exc
+                        )
+                        continue
+                    n_gen_failures += 1
+                    generation_failed = True
+                    logger.warning("GRPO sample failed for prompt: %s", exc)
+            if generation_failed:
                 continue
             rewards = [
                 reward_completion(sample, c, mode=mode, scale=scale)
@@ -666,6 +715,7 @@ class GRPOTrainer:
                 )
         # All prompts attempted and every one failed to sample → fail visibly.
         self._rollout_generation_failures = n_gen_failures
+        self._rollout_retries = n_retries
         if n_attempted > 0 and n_gen_failures == n_attempted:
             raise MLXFineTuneError(
                 f"GRPO sampling failed for all {n_attempted} prompts "
@@ -822,6 +872,7 @@ class GRPOTrainer:
             top_p=float(self.rlsl_cfg.top_p),
             max_tokens=int(self.rlsl_cfg.response_length),
             adapter_path=adapter_path,
+            timeout=float(getattr(self.rlsl_cfg, "request_timeout", 120.0)),
         )
         # P2-5: accumulate server-reported completion tokens for the rollout
         # tok/s headline metric. Fails soft — usage may be absent on older

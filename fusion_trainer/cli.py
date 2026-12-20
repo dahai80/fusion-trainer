@@ -722,6 +722,8 @@ def rlsl(
         ("log_every", int, 10),
         ("save_every", int, 200),
         ("output_dir", str, ""),
+        ("request_timeout", float, 120.0),
+        ("on_rollout_failure", str, "abort"),
     ):
         if _key in preset_vals:
             rlsl_kwargs[_key] = _caster(preset_vals[_key])
@@ -956,7 +958,7 @@ def _resolve(
     # "COMMANDLINE"), which is stable regardless of which copy produced the
     # value.
     is_cmd = getattr(got, "name", None) == "COMMANDLINE"
-    if is_cmd:
+    if is_cmd or getattr(got, "name", None) == "ENVIRONMENT":
         return flag_val
     for d in higher:
         if d and flag_name in d and d[flag_name] is not None:
@@ -1835,6 +1837,20 @@ def distill(
         "'grpo' (true policy-gradient). Mirrors ft train --grpo-backend; "
         "also readable from the rlsl section of --config YAML.",
     ),
+    request_timeout: float = typer.Option(
+        120.0,
+        "--request-timeout",
+        envvar="FUSION_TRAINER_REQUEST_TIMEOUT",
+        help="Per-request rollout HTTP timeout in seconds; YAML rlsl.request_timeout "
+        "and FUSION_TRAINER_REQUEST_TIMEOUT are also supported.",
+    ),
+    on_rollout_failure: str = typer.Option(
+        "abort",
+        "--on-rollout-failure",
+        help="RFT rollout failure policy: abort (default), retry once per failed "
+        "prompt, or skip failures only with a strict majority of planned samples. "
+        "True GRPO rejects non-default policies before submission.",
+    ),
 ):
     """On-policy distillation (issue #145, Tinker recipe).
 
@@ -1886,8 +1902,33 @@ def distill(
         yaml_rlsl,
         default="rft",
     )
+    resolved_timeout = _resolve(
+        flag_sources,
+        "request_timeout",
+        request_timeout,
+        yaml_rlsl,
+        default=120.0,
+    )
+    resolved_failure_policy = _resolve(
+        flag_sources,
+        "on_rollout_failure",
+        on_rollout_failure,
+        yaml_rlsl,
+        default="abort",
+    )
+    try:
+        resolved_timeout = float(resolved_timeout)
+    except (TypeError, ValueError) as exc:
+        raise typer.BadParameter("rlsl.request_timeout must be a number") from exc
+    if resolved_timeout <= 0:
+        raise typer.BadParameter("rlsl.request_timeout must be greater than zero")
+    if resolved_failure_policy not in ("abort", "retry", "skip"):
+        raise typer.BadParameter("on_rollout_failure must be abort, retry, or skip")
     logging.getLogger(__name__).info(
-        "Distill grpo_backend resolved: %s", resolved_backend
+        "Distill rollout settings: backend=%s timeout=%s failure_policy=%s",
+        resolved_backend,
+        resolved_timeout,
+        resolved_failure_policy,
     )
     tc = TrainerConfig(
         dataset=DatasetConfig(path=str(Path(prompts).resolve())),
@@ -1895,6 +1936,8 @@ def distill(
         rlsl=RLSLConfig(
             method="grpo",
             grpo_backend=str(resolved_backend),
+            request_timeout=resolved_timeout,
+            on_rollout_failure=str(resolved_failure_policy),
             sandbox_mode="auto",
             teacher_model=teacher,
             group_size=group_size,
