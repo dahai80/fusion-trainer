@@ -180,7 +180,12 @@ class TestOnPolicyDistiller:
         import fusion_trainer.distill as d
 
         monkeypatch.setattr(d, "GRPOTrainer", _FakeGRPO)
-        tc = _make_config(temperature=0.7, grpo_iterations=2)
+        tc = _make_config(
+            temperature=0.7,
+            grpo_iterations=2,
+            request_timeout=45.0,
+            on_rollout_failure="skip",
+        )
         result = OnPolicyDistiller(tc).train(["p1", "p2"])
         assert result["status"] == "completed"
         rlsl = captured["tc"].rlsl
@@ -188,6 +193,8 @@ class TestOnPolicyDistiller:
         assert rlsl.grpo_backend == "rft"
         assert rlsl.sandbox_mode == "auto"
         assert rlsl.teacher_model == "teacher-x"
+        assert rlsl.request_timeout == 45.0
+        assert rlsl.on_rollout_failure == "skip"
         assert [s["prompt"] for s in captured["samples"]] == ["p1", "p2"]
         assert all(
             s["reward"]["plugin"] == "teacher_score" for s in captured["samples"]
@@ -215,6 +222,11 @@ class TestDistillCLI:
         assert "lora_target_modules" in params
         assert "config" in params
         assert params["lora_target_modules"].default.default == ""
+        assert "request_timeout" in params
+        assert "on_rollout_failure" in params
+        assert (
+            params["request_timeout"].default.envvar == "FUSION_TRAINER_REQUEST_TIMEOUT"
+        )
 
     def _invoke(self, monkeypatch, tmp_path, extra_args):
         import json
@@ -271,6 +283,35 @@ class TestDistillCLI:
             "experts",
         ]
 
+    def test_rollout_policy_yaml_and_flag_precedence(self, monkeypatch, tmp_path):
+        yaml_path = tmp_path / "distill.yaml"
+        yaml_path.write_text(
+            "rlsl:\n  request_timeout: 45.0\n  on_rollout_failure: skip\n"
+        )
+        tc = self._invoke(monkeypatch, tmp_path, ["--config", str(yaml_path)])
+        assert tc.rlsl.request_timeout == 45.0
+        assert tc.rlsl.on_rollout_failure == "skip"
+
+        tc = self._invoke(
+            monkeypatch,
+            tmp_path,
+            [
+                "--config",
+                str(yaml_path),
+                "--request-timeout",
+                "30",
+                "--on-rollout-failure",
+                "retry",
+            ],
+        )
+        assert tc.rlsl.request_timeout == 30.0
+        assert tc.rlsl.on_rollout_failure == "retry"
+
+    def test_request_timeout_environment_override(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("FUSION_TRAINER_REQUEST_TIMEOUT", "75")
+        tc = self._invoke(monkeypatch, tmp_path, [])
+        assert tc.rlsl.request_timeout == 75.0
+
     def test_default_targets_unchanged(self, monkeypatch, tmp_path):
         tc = self._invoke(monkeypatch, tmp_path, [])
         assert tc.sft.lora_target_modules == ["q_proj", "v_proj", "k_proj", "o_proj"]
@@ -299,6 +340,48 @@ class TestDistillCLI:
         assert tc.sft.lora_dropout == 0.1
         assert tc.sft.weight_decay == 0.05
         assert tc.sft.max_grad_norm == 0.5
+
+    def test_rlsl_yaml_forwards_rollout_policy(self, monkeypatch, tmp_path):
+        import json
+
+        from typer.testing import CliRunner
+
+        import fusion_trainer.rlsl.pipeline as pipeline
+        from fusion_trainer.cli import app
+
+        captured = {}
+
+        class FakeEngine:
+            def __init__(self, tc):
+                captured["tc"] = tc
+
+            def run(self):
+                return {"status": "completed", "adapter_path": "adapter"}
+
+        dataset = tmp_path / "grpo.jsonl"
+        dataset.write_text(json.dumps({"prompt": "p"}) + "\n")
+        yaml_path = tmp_path / "rlsl.yaml"
+        yaml_path.write_text(
+            "rlsl:\n  request_timeout: 65.0\n  on_rollout_failure: retry\n"
+        )
+        monkeypatch.setattr(pipeline, "RLSLEngine", FakeEngine)
+        result = CliRunner().invoke(
+            app,
+            [
+                "rlsl",
+                "--config",
+                str(yaml_path),
+                "--method",
+                "grpo",
+                "--model",
+                "student-x",
+                "--dataset",
+                str(dataset),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert captured["tc"].rlsl.request_timeout == 65.0
+        assert captured["tc"].rlsl.on_rollout_failure == "retry"
 
     def test_config_yaml_only(self, monkeypatch, tmp_path):
         yaml_path = tmp_path / "distill.yaml"

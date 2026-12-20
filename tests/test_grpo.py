@@ -377,6 +377,43 @@ class TestGRPOTrainerRun:
         assert result["iteration_adapters"][0]["status"] == "failed"
 
 
+class TestGRPORolloutPolicy:
+    def test_generate_forwards_configured_timeout(self, monkeypatch, tmp_path):
+        captured = {}
+
+        class FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def chat_completions_with_usage(self, *args, **kwargs):
+                captured.update(kwargs)
+                return ["<answer>5</answer>"], {"completion_tokens": 8}
+
+        monkeypatch.setattr("fusion_trainer.rlsl.grpo.MLXFineTuneClient", FakeClient)
+        trainer = GRPOTrainer(_make_grpo_config(request_timeout=37.5))
+        trainer._rollout_completion_tokens = 0
+        assert trainer._generate("2+2=?", 1) == ["<answer>5</answer>"]
+        assert captured["timeout"] == 37.5
+
+    def test_invalid_rollout_settings_fail_before_engine_use(self):
+        with pytest.raises(ValueError, match="request_timeout"):
+            _make_grpo_config(request_timeout=0)
+        with pytest.raises(ValueError, match="on_rollout_failure"):
+            _make_grpo_config(on_rollout_failure="continue")
+
+    def test_true_grpo_rejects_trainer_side_rollout_policy(self, monkeypatch):
+        trainer = GRPOTrainer(
+            _make_grpo_config(grpo_backend="grpo", on_rollout_failure="skip")
+        )
+        monkeypatch.setattr(
+            trainer,
+            "_run_true_grpo",
+            lambda dataset: pytest.fail("true GRPO job must not be submitted"),
+        )
+        with pytest.raises(ValueError, match="only supported by grpo_backend=rft"):
+            trainer.train([{"prompt": "2+2=?", "answer": "4"}])
+
+
 # ===========================================================================
 # RFT reward gate and parent/child adapter chain
 # ===========================================================================
@@ -586,6 +623,87 @@ class TestRFTParentChain:
         assert result["adapter_path"] == ""
         assert calls["stage"] == []
         assert calls["sft"] == []
+
+    def test_skip_allows_only_majority_successful_rollout(self, monkeypatch, tmp_path):
+        calls = self._patch_rft(
+            monkeypatch, ["<answer>5</answer>", "<answer>5</answer>", "wrong", "wrong"]
+        )
+        original_generate = GRPOTrainer._generate
+        attempted = []
+
+        def flaky_generate(self, prompt, n, adapter_path=""):
+            from fusion_trainer.mlx_client import MLXFineTuneError
+
+            attempted.append(prompt)
+            if prompt == "2+7=?":
+                raise MLXFineTuneError("rollout timeout")
+            return original_generate(self, prompt, n, adapter_path=adapter_path)
+
+        monkeypatch.setattr(GRPOTrainer, "_generate", flaky_generate)
+        data = [{"prompt": f"2+{i}=?", "answer": "5"} for i in range(8)]
+        result = GRPOTrainer(self._config(tmp_path, on_rollout_failure="skip")).train(
+            data
+        )
+        assert result["status"] == "completed"
+        assert attempted == [item["prompt"] for item in data]
+        assert result["sample_counts"] == [28]
+        assert result["expected_sample_counts"] == [32]
+        assert result["rollout_failures"] == [1]
+        assert result["partial_rollout"] is True
+        assert result["on_rollout_failure"] == "skip"
+        assert result["rollout_success_ratios"] == [0.875]
+        assert calls["stage"] == [0]
+        assert len(calls["sft"]) == 1
+
+    def test_skip_fails_at_or_below_majority_threshold(self, monkeypatch, tmp_path):
+        calls = self._patch_rft(monkeypatch, ["<answer>5</answer>"])
+        original_generate = GRPOTrainer._generate
+
+        def flaky_generate(self, prompt, n, adapter_path=""):
+            from fusion_trainer.mlx_client import MLXFineTuneError
+
+            if prompt in {"2+3=?", "2+4=?", "2+5=?", "2+6=?", "2+7=?"}:
+                raise MLXFineTuneError("rollout timeout")
+            return original_generate(self, prompt, n, adapter_path=adapter_path)
+
+        monkeypatch.setattr(GRPOTrainer, "_generate", flaky_generate)
+        result = GRPOTrainer(self._config(tmp_path, on_rollout_failure="skip")).train(
+            [{"prompt": f"2+{i}=?", "answer": "5"} for i in range(8)]
+        )
+        assert result["status"] == "failed"
+        assert result["reason"] == "incomplete rollout"
+        assert result["sample_counts"] == [12]
+        assert result["rollout_success_ratios"] == [0.375]
+        assert calls["stage"] == []
+        assert calls["sft"] == []
+
+    def test_retry_makes_one_additional_attempt_per_failed_prompt(
+        self, monkeypatch, tmp_path
+    ):
+        self._patch_rft(
+            monkeypatch, ["<answer>5</answer>", "<answer>5</answer>", "wrong", "wrong"]
+        )
+        original_generate = GRPOTrainer._generate
+        attempts = {}
+
+        def flaky_generate(self, prompt, n, adapter_path=""):
+            from fusion_trainer.mlx_client import MLXFineTuneError
+
+            attempts[prompt] = attempts.get(prompt, 0) + 1
+            if attempts[prompt] == 1:
+                raise MLXFineTuneError("transient timeout")
+            return original_generate(self, prompt, n, adapter_path=adapter_path)
+
+        monkeypatch.setattr(GRPOTrainer, "_generate", flaky_generate)
+        data = [{"prompt": f"2+{i}=?", "answer": "5"} for i in range(8)]
+        result = GRPOTrainer(
+            self._config(tmp_path, grpo_iterations=1, on_rollout_failure="retry")
+        ).train(data)
+        assert result["status"] == "completed"
+        assert list(attempts.values()) == [2] * 8
+        assert result["rollout_failures"] == [0]
+        assert result["rollout_retries"] == [8]
+        assert result["partial_rollout"] is False
 
     def test_reward_quality_gate_uses_configured_alpha(self, monkeypatch, tmp_path):
         self._patch_rft(

@@ -411,6 +411,12 @@ class RLSLConfig:
     temperature: float = 0.7
     top_p: float = 0.9
 
+    request_timeout: float = 120.0
+    """Per-request rollout HTTP timeout in seconds for trainer-side sampling."""
+
+    on_rollout_failure: Literal["abort", "retry", "skip"] = "abort"
+    """RFT rollout failure policy: abort (default), one retry, or majority-success skip."""
+
     # SeTPO-lite teacher anchor (trainer#128, arXiv 2611.18459)
     teacher_model: str = ""
     """Completion-level teacher anchor (SeTPO-lite). Empty = off (default).
@@ -560,3 +566,7 @@ class TrainerConfig:
         # backend dispatch stays single-sourced.
         if self.rlsl.grpo_backend == "policy_gradient":
             self.rlsl.grpo_backend = "grpo"
+        if self.rlsl.request_timeout <= 0:
+            raise ValueError("rlsl.request_timeout must be greater than zero")
+        if self.rlsl.on_rollout_failure not in ("abort", "retry", "skip"):
+            raise ValueError("rlsl.on_rollout_failure must be abort, retry, or skip")
