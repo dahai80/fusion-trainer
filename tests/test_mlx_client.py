@@ -8,6 +8,8 @@ Covers the two blocking bugs for real training:
 
 from __future__ import annotations
 
+import hashlib
+
 import httpx
 import pytest
 
@@ -341,9 +343,12 @@ def test_chat_completions_forwards_timeout():
     assert captured["timeout"] == 99
 
 
-def test_chat_completions_forwards_adapter_path():
+def test_chat_completions_forwards_adapter_path(tmp_path):
     client = MLXFineTuneClient(port=11434)
     captured = {}
+    adapter_dir = tmp_path / "adapter-dir"
+    adapter_dir.mkdir()
+    (adapter_dir / "adapters.safetensors").write_bytes(b"weights")
 
     class _FakeResp:
         status_code = 200
@@ -359,8 +364,11 @@ def test_chat_completions_forwards_adapter_path():
             return _FakeResp()
 
     client._http = _FakeHttp()
-    assert client.chat_completions("m", [], adapter_path="/a") == ["pong"]
-    assert captured["json"]["adapters"] == "/a"
+    assert client.chat_completions("m", [], adapter_path=str(adapter_dir)) == ["pong"]
+    assert captured["json"]["adapters"] == str(adapter_dir)
+    assert captured["json"]["execution_identity"] == {
+        "expected_adapter_sha256": hashlib.sha256(b"weights").hexdigest()
+    }
 
     captured.clear()
     assert client.chat_completions("m", [], adapter_path="") == ["pong"]
@@ -371,9 +379,12 @@ def test_chat_completions_forwards_adapter_path():
     assert "adapters" not in captured["json"]
 
 
-def test_chat_completions_with_usage_forwards_adapter_path():
+def test_chat_completions_with_usage_forwards_adapter_path(tmp_path):
     client = MLXFineTuneClient(port=11434)
     captured = {}
+    adapter_dir = tmp_path / "adapter-dir"
+    adapter_dir.mkdir()
+    (adapter_dir / "adapters.safetensors").write_bytes(b"weights")
 
     class _FakeResp:
         status_code = 200
@@ -392,10 +403,15 @@ def test_chat_completions_with_usage_forwards_adapter_path():
             return _FakeResp()
 
     client._http = _FakeHttp()
-    completions, usage = client.chat_completions_with_usage("m", [], adapter_path="/a")
+    completions, usage = client.chat_completions_with_usage(
+        "m", [], adapter_path=str(adapter_dir)
+    )
     assert completions == ["pong"]
     assert usage == {"completion_tokens": 3}
-    assert captured["json"]["adapters"] == "/a"
+    assert captured["json"]["adapters"] == str(adapter_dir)
+    assert captured["json"]["execution_identity"] == {
+        "expected_adapter_sha256": hashlib.sha256(b"weights").hexdigest()
+    }
 
 
 class TestVerifyAdapterExecutionIdentity:
@@ -555,3 +571,96 @@ class TestVerifyAdapterExecutionIdentity:
         client.verify_model_loaded("base")
         with pytest.raises(MLXFineTuneError):
             client.verify_adapter_execution_identity("/tmp/adapter-dir", "b" * 64)
+
+
+class TestAdapterChatIdentityPin:
+    def _client(self, monkeypatch, tmp_path):
+        import fusion_core.config as fc_config
+
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.delenv("FUSION_MLX_ADMIN_TOKEN", raising=False)
+        fc_config._SETTINGS_CACHE.clear()
+        client = MLXFineTuneClient(port=11434)
+        fc_config._SETTINGS_CACHE.clear()
+        return client
+
+    def test_adapter_chat_carries_expected_digest_pin(self, monkeypatch, tmp_path):
+        client = self._client(monkeypatch, tmp_path)
+        adapter_dir = tmp_path / "adapter-dir"
+        adapter_dir.mkdir()
+        (adapter_dir / "adapters.safetensors").write_bytes(b"weights")
+        digest = hashlib.sha256(b"weights").hexdigest()
+        seen = {}
+
+        class _Resp:
+            status_code = 200
+
+            def json(self):
+                return {"choices": [], "usage": {}}
+
+        class _FakeHttp:
+            def request(self, method, url, json=None, params=None, timeout=None):
+                if url.endswith("/v1/chat/completions"):
+                    seen["body"] = json
+                return _Resp()
+
+            def close(self):
+                pass
+
+        client._http = _FakeHttp()
+        client._chat_completions_raw(
+            "base", [{"role": "user", "content": "hi"}], adapter_path=str(adapter_dir)
+        )
+        assert seen["body"]["adapters"] == str(adapter_dir)
+        assert seen["body"]["execution_identity"] == {"expected_adapter_sha256": digest}
+
+    def test_base_only_chat_carries_no_pin(self, monkeypatch, tmp_path):
+        client = self._client(monkeypatch, tmp_path)
+        seen = {}
+
+        class _Resp:
+            status_code = 200
+
+            def json(self):
+                return {"choices": [], "usage": {}}
+
+        class _FakeHttp:
+            def request(self, method, url, json=None, params=None, timeout=None):
+                if url.endswith("/v1/chat/completions"):
+                    seen["body"] = json
+                return _Resp()
+
+            def close(self):
+                pass
+
+        client._http = _FakeHttp()
+        client._chat_completions_raw("base", [{"role": "user", "content": "hi"}])
+        assert "execution_identity" not in seen["body"]
+
+    def test_adapter_chat_with_missing_weights_fails_closed(
+        self, monkeypatch, tmp_path
+    ):
+        client = self._client(monkeypatch, tmp_path)
+        empty_dir = tmp_path / "empty"
+        empty_dir.mkdir()
+
+        class _Resp:
+            status_code = 200
+
+            def json(self):
+                return {"choices": [], "usage": {}}
+
+        class _FakeHttp:
+            def request(self, method, url, json=None, params=None, timeout=None):
+                return _Resp()
+
+            def close(self):
+                pass
+
+        client._http = _FakeHttp()
+        with pytest.raises(MLXFineTuneError):
+            client._chat_completions_raw(
+                "base",
+                [{"role": "user", "content": "hi"}],
+                adapter_path=str(empty_dir),
+            )
