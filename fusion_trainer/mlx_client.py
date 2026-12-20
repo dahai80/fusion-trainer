@@ -34,6 +34,7 @@ Data schemas: see FineTuneJob status dict from fusion-mlx
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -48,6 +49,22 @@ from .config import validate_service_url
 from .lease import acquire_job_lease
 
 logger = logging.getLogger(__name__)
+
+
+def _adapter_weights_digest(adapter_path: str) -> str:
+    # Stream-hash the adapter weights file (same bytes fusion-mlx#2018
+    # verifies server-side). Canonical helper lives in
+    # fusion_trainer.joint.state; duplicated here so the transport module
+    # does not import the joint package.
+    weights = Path(adapter_path) / "adapters.safetensors"
+    if not weights.is_file():
+        raise MLXFineTuneError(f"adapter has no adapters.safetensors: {weights}")
+    digest = hashlib.sha256()
+    with weights.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
 
 JOBS_PATH = "/admin/api/fine-tune/jobs"
 GRPO_JOBS_PATH = "/admin/api/fine-tune/grpo/jobs"
@@ -187,6 +204,10 @@ class MLXFineTuneClient:
         if token:
             self._headers["Authorization"] = f"Bearer {token}"
         self._timeout = timeout
+        # fusion-mlx#2018: last base model confirmed resident via
+        # verify_model_loaded; adapter identity verification needs a base
+        # to key the verified load against.
+        self._verified_model_id = ""
         # A1: a shared, pooled client instead of a fresh connection per call.
         # Connection reuse cuts handshake overhead across the long poll loops;
         # the pool also bounds resource use. Transport-level retry is handled
@@ -355,10 +376,70 @@ class MLXFineTuneClient:
         loaded_models = result.get("loaded_models")
         if not isinstance(loaded_models, list):
             raise MLXFineTuneError("props did not return loaded model identities")
-        if model_id not in loaded_models and model_id.replace("/", "--") not in loaded_models:
+        if (
+            model_id not in loaded_models
+            and model_id.replace("/", "--") not in loaded_models
+        ):
             raise MLXFineTuneError(f"requested base model is not loaded: {model_id}")
+        self._verified_model_id = model_id
         logger.info("Verified loaded model %s", model_id)
         return True
+
+    def verify_adapter_execution_identity(
+        self,
+        adapter_path: str,
+        expected_sha256: str,
+        base_model_id: str = "",
+    ) -> dict[str, Any]:
+        """Verify adapter bytes at the execution boundary (fusion-mlx#2018).
+
+        Posts a verified adapter load against the resident base: fusion-mlx
+        hashes the adapter bytes and refuses on digest mismatch, active
+        leases, or a stale resident. A 404 means the server predates
+        fusion-mlx#2018 and cannot prove content identity — fail closed.
+        """
+        base = base_model_id or self._verified_model_id
+        if not base:
+            raise MLXFineTuneError(
+                "adapter execution identity verification requires a verified "
+                "base model; call verify_model_loaded first"
+            )
+        result = self._request(
+            "POST",
+            f"{self._base}/admin/api/adapters/load",
+            json_body={
+                "base_model_id": base,
+                "adapter_path": adapter_path,
+                "expected_adapter_sha256": expected_sha256,
+                "reload": True,
+            },
+        )
+        identity = (
+            result.get("execution_identity") if isinstance(result, dict) else None
+        )
+        if not isinstance(identity, dict):
+            raise MLXFineTuneError(
+                "verified adapter load returned no execution identity"
+            )
+        served = identity.get("adapter_sha256")
+        if served != expected_sha256:
+            raise MLXFineTuneError(
+                f"verified adapter identity digest {served!r} does not match "
+                f"expected {expected_sha256!r}",
+                status_code=409,
+            )
+        logger.info(
+            "Verified adapter execution identity path=%s sha256=%s base=%s",
+            adapter_path,
+            expected_sha256,
+            base,
+        )
+        return {
+            "adapter_path": adapter_path,
+            "adapter_weight_sha256": expected_sha256,
+            "verified": True,
+            "execution_identity": identity,
+        }
 
     def list_finetunable_models(self) -> list[dict[str, Any]]:
         # A8 note: read probe — fail fast (one attempt), no retried backoff.
@@ -492,6 +573,13 @@ class MLXFineTuneClient:
         }
         if adapter_path:
             body["adapters"] = adapter_path
+            # fusion-mlx#2018 defense in depth: pin the adapter content
+            # digest on the call itself via the flat expected_* fields
+            # (the nested execution_identity key is response-only). A
+            # #2024-era server 409s if the resident bytes differ; older
+            # servers drop the extra field, so the pre-execution verifier
+            # gate stays the primary control.
+            body["expected_adapter_sha256"] = _adapter_weights_digest(adapter_path)
         # Sampling is a single user-facing call (not a long poll), but a
         # transient 5xx should still retry a couple times before failing the
         # GRPO iteration. max_retries=3 balances responsiveness vs resilience.
