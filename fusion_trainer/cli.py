@@ -1750,6 +1750,7 @@ app.add_typer(contracts_app, name="contracts")
 
 @app.command(name="distill")
 def distill(
+    ctx: typer.Context,
     prompts: str = typer.Option(
         ...,
         "--prompts",
@@ -1827,6 +1828,13 @@ def distill(
         envvar="FUSION_MLX_PORT",
         help="fusion-mlx engine port (direct engine; /v1/score is not gateway-proxied)",
     ),
+    grpo_backend: str = typer.Option(
+        "rft",
+        "--grpo-backend",
+        help="Rollout-scoring backend: 'rft' (reward-filtered SFT approx) or "
+        "'grpo' (true policy-gradient). Mirrors ft train --grpo-backend; "
+        "also readable from the rlsl section of --config YAML.",
+    ),
 ):
     """On-policy distillation (issue #145, Tinker recipe).
 
@@ -1867,12 +1875,26 @@ def distill(
             "Distill LoRA target modules from CLI flag: %s", modules
         )
     _apply_extras(sft_cfg, {}, yaml_vals)
+    # Issue #205: honor --grpo-backend / rlsl.grpo_backend like ft train does
+    # (flag wins on explicit pass, YAML rlsl section fills otherwise).
+    flag_sources = _flag_sources(ctx)
+    yaml_rlsl = _load_yaml_config(config, section="rlsl")
+    resolved_backend = _resolve(
+        flag_sources,
+        "grpo_backend",
+        grpo_backend,
+        yaml_rlsl,
+        default="rft",
+    )
+    logging.getLogger(__name__).info(
+        "Distill grpo_backend resolved: %s", resolved_backend
+    )
     tc = TrainerConfig(
         dataset=DatasetConfig(path=str(Path(prompts).resolve())),
         sft=sft_cfg,
         rlsl=RLSLConfig(
             method="grpo",
-            grpo_backend="rft",
+            grpo_backend=str(resolved_backend),
             sandbox_mode="auto",
             teacher_model=teacher,
             group_size=group_size,
