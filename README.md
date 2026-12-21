@@ -7,7 +7,7 @@ doc_type: readme
 title: { zh: "fusion-trainer 说明", en: "fusion-trainer readme" }
 audience: engineer
 status: draft
-version: 1.0.0rc75
+version: 1.0.0rc76
 updated: 2026-12-21
 owner: "@dahai"
 source_of_truth:
