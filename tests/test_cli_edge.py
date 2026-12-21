@@ -769,6 +769,14 @@ class TestSFTYamlWarmStartIdentity:
         assert cfg.sft.expected_engine_generation == "g-7"
         assert cfg.sft.expected_init_adapter_sha256 == "b" * 64
 
+    def test_yaml_parent_adapter_reaches_sft_config(self, monkeypatch, tmp_path):
+        cfg = self._invoke(
+            monkeypatch,
+            tmp_path,
+            "sft:\n  model: m\n  init_adapter_path: /adapters/parent\n",
+        )
+        assert cfg.sft.init_adapter_path == "/adapters/parent"
+
 
 class TestSFTYamlDatasetPath:
     """issue #212: YAML dataset.path must reach DatasetConfig when --dataset absent."""

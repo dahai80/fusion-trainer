@@ -342,7 +342,16 @@ def sft(
                 default=False,
             )
         ),
-        init_adapter_path=init_adapter_path,
+        init_adapter_path=str(
+            _resolve(
+                src,
+                "init_adapter_path",
+                init_adapter_path,
+                preset_vals,
+                yaml_vals,
+                default="",
+            )
+        ),
         run_name=run_name,
         output_dir=output_dir,
         # issue #75: checkpoint eval/selection wiring
