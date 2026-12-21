@@ -251,6 +251,21 @@ class SFTConfig:
     output_dir: str = ""
     """Output directory for checkpoints and final weights (Trainer-local)."""
 
+    # Warm-start identity expectations (issue #209): forwarded to fusion-mlx
+    # FineTuneConfig only when set; empty = unsent key (legacy payloads
+    # unchanged). The engine fail-closes on mismatch before training runs.
+    expected_model_path: str = ""
+    """Pin the resident base model path for warm starts (fail-closed on mismatch)."""
+
+    expected_snapshot_revision: str = ""
+    """Pin the base model snapshot revision for warm starts (fail-closed)."""
+
+    expected_engine_generation: str = ""
+    """Pin the engine generation so eviction/reload invalidates the warm start."""
+
+    expected_init_adapter_sha256: str = ""
+    """Pin the parent adapter weights digest for warm starts (fail-closed)."""
+
     # Logging
     log_every: int = 10
     """Log training metrics every N steps."""

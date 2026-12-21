@@ -657,3 +657,114 @@ def test_from_rollouts_no_output_errors():
     )
     assert result.exit_code == 1
     assert "nothing to write" in result.output
+
+
+class TestSFTYamlDatasetSplit:
+    """issue #209: YAML dataset.val_ratio must reach DatasetConfig exactly."""
+
+    def _invoke(self, monkeypatch, tmp_path, yaml_text, extra_args=()):
+        import json as _json
+
+        from typer.testing import CliRunner
+
+        from fusion_trainer.cli import app
+
+        called: dict = {}
+
+        class FakeTrainer:
+            def __init__(self, cfg):
+                called["cfg"] = cfg
+
+            def train(self):
+                return {
+                    "status": "completed",
+                    "adapter_name": "fake",
+                    "adapter_path": "/fake",
+                    "output_dir": str(tmp_path / "out"),
+                }
+
+        monkeypatch.setattr("fusion_trainer.sft.trainer.SFTTrainer", FakeTrainer)
+        data = tmp_path / "train.jsonl"
+        data.write_text(_json.dumps({"input": "q", "output": "a"}) + "\n")
+        cfg_path = tmp_path / "sft.yaml"
+        cfg_path.write_text(yaml_text)
+        result = CliRunner().invoke(
+            app,
+            ["sft", "--config", str(cfg_path), "--dataset", str(data), *extra_args],
+        )
+        assert result.exit_code == 0, result.output
+        return called["cfg"]
+
+    def test_yaml_val_ratio_zero_reaches_dataset_config(self, monkeypatch, tmp_path):
+        cfg = self._invoke(
+            monkeypatch,
+            tmp_path,
+            "sft:\n  model: m\ndataset:\n  val_ratio: 0.0\n",
+        )
+        assert cfg.dataset.val_ratio == 0.0
+
+    def test_yaml_val_ratio_custom_value_reaches_dataset_config(
+        self, monkeypatch, tmp_path
+    ):
+        cfg = self._invoke(
+            monkeypatch,
+            tmp_path,
+            "sft:\n  model: m\ndataset:\n  val_ratio: 0.2\n",
+        )
+        assert cfg.dataset.val_ratio == 0.2
+
+    def test_default_val_ratio_unchanged_without_yaml(self, monkeypatch, tmp_path):
+        cfg = self._invoke(monkeypatch, tmp_path, "sft:\n  model: m\n")
+        assert cfg.dataset.val_ratio == 0.05
+
+
+class TestSFTYamlWarmStartIdentity:
+    """issue #209: YAML sft.expected_* identity pins reach SFTConfig."""
+
+    def _invoke(self, monkeypatch, tmp_path, yaml_text):
+        import json as _json
+
+        from typer.testing import CliRunner
+
+        from fusion_trainer.cli import app
+
+        called: dict = {}
+
+        class FakeTrainer:
+            def __init__(self, cfg):
+                called["cfg"] = cfg
+
+            def train(self):
+                return {
+                    "status": "completed",
+                    "adapter_name": "fake",
+                    "adapter_path": "/fake",
+                    "output_dir": str(tmp_path / "out"),
+                }
+
+        monkeypatch.setattr("fusion_trainer.sft.trainer.SFTTrainer", FakeTrainer)
+        data = tmp_path / "train.jsonl"
+        data.write_text(_json.dumps({"input": "q", "output": "a"}) + "\n")
+        cfg_path = tmp_path / "sft.yaml"
+        cfg_path.write_text(yaml_text)
+        result = CliRunner().invoke(
+            app, ["sft", "--config", str(cfg_path), "--dataset", str(data)]
+        )
+        assert result.exit_code == 0, result.output
+        return called["cfg"]
+
+    def test_yaml_identity_pins_reach_sft_config(self, monkeypatch, tmp_path):
+        cfg = self._invoke(
+            monkeypatch,
+            tmp_path,
+            "sft:\n"
+            "  model: m\n"
+            "  expected_model_path: /models/base\n"
+            "  expected_snapshot_revision: rev1\n"
+            "  expected_engine_generation: g-7\n"
+            "  expected_init_adapter_sha256: " + "b" * 64 + "\n",
+        )
+        assert cfg.sft.expected_model_path == "/models/base"
+        assert cfg.sft.expected_snapshot_revision == "rev1"
+        assert cfg.sft.expected_engine_generation == "g-7"
+        assert cfg.sft.expected_init_adapter_sha256 == "b" * 64
