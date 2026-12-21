@@ -7,12 +7,16 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc74
+version: 1.0.0rc75
 updated: 2026-12-21
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
+
+## v1.0.0rc75 (2026-12-21)
+
+- fix: forward YAML `dataset.path` in `ft sft` (#212, PR #213) — last fallback after CLI `--dataset` and YAML `hub_dataset`; regression runs three real JSONL rows through the CLI + `DatasetLoader` (`val_ratio: 0.0` yields exactly 3 train / 0 val rows)
 
 ## v1.0.0rc74 (2026-12-21)
 
