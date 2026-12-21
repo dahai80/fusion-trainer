@@ -1267,3 +1267,59 @@ class TestMLXConfigMemoryBudget:
             trainer._train_samples = [{"input": "Q", "output": "A"}]
             built = trainer._build_mlx_config()
             assert built["gradient_checkpointing"] is True
+
+
+# ===========================================================================
+# Warm-start identity expectations (issue #209)
+# ===========================================================================
+
+
+class TestMLXConfigWarmStartIdentity:
+    def _trainer(self, tmpdir: str, **sft_kw) -> SFTTrainer:
+        data_path = _make_dataset_file(tmpdir)
+        cfg = TrainerConfig(
+            dataset=DatasetConfig(path=data_path, max_seq_length=128),
+            sft=SFTConfig(model="test-model", method="lora", **sft_kw),
+            cache_path=tmpdir,
+        )
+        return SFTTrainer(cfg)
+
+    def test_identity_expectations_omitted_by_default(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            trainer = self._trainer(tmpdir)
+            trainer._train_samples = [{"input": "Q", "output": "A"}]
+            built = trainer._build_mlx_config()
+            for key in (
+                "expected_model_path",
+                "expected_snapshot_revision",
+                "expected_engine_generation",
+                "expected_init_adapter_sha256",
+            ):
+                assert key not in built
+
+    def test_identity_expectations_passed_through(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            trainer = self._trainer(
+                tmpdir,
+                init_adapter_path="/adapters/parent",
+                expected_model_path="/models/base",
+                expected_snapshot_revision="45917392c34b",
+                expected_engine_generation="g-7",
+                expected_init_adapter_sha256="a" * 64,
+            )
+            trainer._train_samples = [{"input": "Q", "output": "A"}]
+            built = trainer._build_mlx_config()
+            assert built["expected_model_path"] == "/models/base"
+            assert built["expected_snapshot_revision"] == "45917392c34b"
+            assert built["expected_engine_generation"] == "g-7"
+            assert built["expected_init_adapter_sha256"] == "a" * 64
+
+    def test_partial_expectations_forwarded_individually(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            trainer = self._trainer(tmpdir, expected_model_path="/models/base")
+            trainer._train_samples = [{"input": "Q", "output": "A"}]
+            built = trainer._build_mlx_config()
+            assert built["expected_model_path"] == "/models/base"
+            assert "expected_snapshot_revision" not in built
+            assert "expected_engine_generation" not in built
+            assert "expected_init_adapter_sha256" not in built

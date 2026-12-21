@@ -403,6 +403,7 @@ def sft(
             path=_path,
             hub_dataset=_hub_dataset,
             max_seq_length=max_seq_length,
+            val_ratio=float(yaml_dataset.get("val_ratio", 0.05)),
         ),
         sft=sft_cfg,
         publish_adapter=publish,
@@ -1001,6 +1002,12 @@ def _apply_extras(sft_cfg: Any, preset_vals: dict, yaml_vals: dict) -> None:
         "bench_suite",
         "bench_params",
         "bench_task_timeout",
+        # issue #209: warm-start identity pins (YAML/preset-only; forwarded
+        # to fusion-mlx only when set).
+        "expected_model_path",
+        "expected_snapshot_revision",
+        "expected_engine_generation",
+        "expected_init_adapter_sha256",
     ]
     for key in extras:
         # preset wins over YAML (preset is a higher-precedence named bundle).

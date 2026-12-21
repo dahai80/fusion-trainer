@@ -441,6 +441,20 @@ class SFTTrainer:
         # because upstream loads exactly that filename).
         if self._resume_dir:
             cfg["init_adapter_path"] = self._resume_dir
+        # issue #209: warm-start identity expectations. Only set fields are
+        # forwarded — an absent key keeps legacy payloads unchanged and older
+        # engines (no FineTuneConfig.expected_* support) keep working.
+        identity_fields = (
+            "expected_model_path",
+            "expected_snapshot_revision",
+            "expected_engine_generation",
+            "expected_init_adapter_sha256",
+        )
+        for field in identity_fields:
+            value = str(getattr(self.sft_cfg, field, "") or "")
+            if value:
+                cfg[field] = value
+                logger.info("warm-start identity pin %s set", field)
         return cfg
 
     def _build_lr_schedule(self, iters: int) -> dict[str, Any] | None:
