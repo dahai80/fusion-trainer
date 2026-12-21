@@ -768,3 +768,106 @@ class TestSFTYamlWarmStartIdentity:
         assert cfg.sft.expected_snapshot_revision == "rev1"
         assert cfg.sft.expected_engine_generation == "g-7"
         assert cfg.sft.expected_init_adapter_sha256 == "b" * 64
+
+
+class TestSFTYamlDatasetPath:
+    """issue #212: YAML dataset.path must reach DatasetConfig when --dataset absent."""
+
+    def _invoke(self, monkeypatch, tmp_path, yaml_text, extra_args=()):
+        import json as _json
+
+        from typer.testing import CliRunner
+
+        from fusion_trainer.cli import app
+
+        called: dict = {}
+
+        class FakeTrainer:
+            def __init__(self, cfg):
+                called["cfg"] = cfg
+
+            def train(self):
+                return {
+                    "status": "completed",
+                    "adapter_name": "fake",
+                    "adapter_path": "/fake",
+                    "output_dir": str(tmp_path / "out"),
+                }
+
+        monkeypatch.setattr("fusion_trainer.sft.trainer.SFTTrainer", FakeTrainer)
+        data = tmp_path / "train.jsonl"
+        for i in range(3):
+            data.write_text(data.read_text() if data.exists() else "")
+            with open(data, "a") as f:
+                f.write(_json.dumps({"input": f"q{i}", "output": f"a{i}"}) + "\n")
+        cfg_path = tmp_path / "sft.yaml"
+        cfg_path.write_text(yaml_text)
+        result = CliRunner().invoke(
+            app, ["sft", "--config", str(cfg_path), *extra_args]
+        )
+        assert result.exit_code == 0, result.output
+        return called["cfg"]
+
+    def test_yaml_dataset_path_forwarded_when_cli_absent(self, monkeypatch, tmp_path):
+        import json as _json
+
+        data = tmp_path / "three.jsonl"
+        with open(data, "w") as f:
+            for i in range(3):
+                f.write(_json.dumps({"input": f"q{i}", "output": f"a{i}"}) + "\n")
+        cfg = self._invoke(
+            monkeypatch,
+            tmp_path,
+            f"sft:\n  model: m\ndataset:\n  path: {data}\n  val_ratio: 0.0\n",
+        )
+        assert cfg.dataset.path == str(data)
+
+    def test_cli_dataset_flag_still_wins_over_yaml(self, monkeypatch, tmp_path):
+        import json as _json
+
+        data = tmp_path / "three.jsonl"
+        with open(data, "w") as f:
+            for i in range(3):
+                f.write(_json.dumps({"input": f"q{i}", "output": f"a{i}"}) + "\n")
+        other = tmp_path / "cli.jsonl"
+        with open(other, "w") as f:
+            f.write(_json.dumps({"input": "x", "output": "y"}) + "\n")
+        cfg = self._invoke(
+            monkeypatch,
+            tmp_path,
+            f"sft:\n  model: m\ndataset:\n  path: {data}\n",
+            extra_args=["--dataset", str(other)],
+        )
+        assert cfg.dataset.path == str(other)
+
+    def test_yaml_hub_dataset_precedence_unchanged(self, monkeypatch, tmp_path):
+        cfg = self._invoke(
+            monkeypatch,
+            tmp_path,
+            "sft:\n  model: m\ndataset:\n  path: /from/yaml.jsonl\n"
+            "  hub_dataset: sft/corpus\n",
+        )
+        assert cfg.dataset.hub_dataset == "sft/corpus"
+        assert cfg.dataset.path == ""
+
+    def test_yaml_split_then_real_loader_three_rows_zero_val(
+        self, monkeypatch, tmp_path
+    ):
+        import json as _json
+
+        data = tmp_path / "three.jsonl"
+        with open(data, "w") as f:
+            for i in range(3):
+                f.write(_json.dumps({"input": f"q{i}", "output": f"a{i}"}) + "\n")
+        cfg = self._invoke(
+            monkeypatch,
+            tmp_path,
+            f"sft:\n  model: m\ndataset:\n  path: {data}\n  val_ratio: 0.0\n",
+        )
+        from fusion_trainer.dataset.loader import DatasetLoader
+
+        train, val = DatasetLoader(cfg.dataset).load_sft(
+            path=cfg.dataset.path, val_ratio=cfg.dataset.val_ratio
+        )
+        assert len(train) == 3
+        assert len(val) == 0
