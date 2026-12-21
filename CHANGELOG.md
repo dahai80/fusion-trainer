@@ -7,12 +7,16 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc75
+version: 1.0.0rc76
 updated: 2026-12-21
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
+
+## v1.0.0rc76 (2026-12-21)
+
+- fix: resolve `sft.init_adapter_path` from YAML/preset (#214, PR #216) — `--init-adapter-path` > preset > YAML > empty default; warm-start YAML keeps its declared parent adapter without the CLI flag, `--resume` keeps its final override, identity digest never substitutes for the parent path
 
 ## v1.0.0rc75 (2026-12-21)
 
