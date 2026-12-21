@@ -310,6 +310,12 @@ def sft(
     # YAML dataset.hub_dataset fills in only when --dataset not passed.
     if not _path and not _hub_dataset and yaml_dataset.get("hub_dataset"):
         _hub_dataset = str(yaml_dataset["hub_dataset"])
+    # issue #212: YAML dataset.path is the last fallback — used only when no
+    # local/hub dataset came from the CLI and YAML supplied no hub_dataset,
+    # so existing hub fallback precedence is unchanged.
+    if not _path and not _hub_dataset and yaml_dataset.get("path"):
+        _path = str(yaml_dataset["path"])
+        log.info("Dataset path from YAML config: %s", _path)
 
     sft_cfg = SFTConfig(
         model=model,
