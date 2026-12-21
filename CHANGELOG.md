@@ -7,12 +7,16 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc73
+version: 1.0.0rc74
 updated: 2026-12-21
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
+
+## v1.0.0rc74 (2026-12-21)
+
+- fix: SFT dataset split + warm-start identity pins (#209, PR #210) — YAML `dataset.val_ratio` now reaches `DatasetConfig` (was silently reset to 0.05); `expected_model_path` / `expected_snapshot_revision` / `expected_engine_generation` / `expected_init_adapter_sha256` on `SFTConfig` forwarded set-only to fusion-mlx `FineTuneConfig` so warm starts fail closed on base/adapter mismatch; legacy payloads unchanged
 
 ## v1.0.0rc73 (2026-12-21)
 
