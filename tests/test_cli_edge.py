@@ -871,3 +871,68 @@ class TestSFTYamlDatasetPath:
         )
         assert len(train) == 3
         assert len(val) == 0
+
+
+class TestSFTYamlInitAdapterPath:
+    """issue #214: YAML sft.init_adapter_path must resolve with CLI > preset > YAML."""
+
+    def _invoke(self, monkeypatch, tmp_path, yaml_text, extra_args=()):
+        import json as _json
+
+        from typer.testing import CliRunner
+
+        from fusion_trainer.cli import app
+
+        called: dict = {}
+
+        class FakeTrainer:
+            def __init__(self, cfg):
+                called["cfg"] = cfg
+
+            def train(self):
+                return {
+                    "status": "completed",
+                    "adapter_name": "fake",
+                    "adapter_path": "/fake",
+                    "output_dir": str(tmp_path / "out"),
+                }
+
+        monkeypatch.setattr("fusion_trainer.sft.trainer.SFTTrainer", FakeTrainer)
+        data = tmp_path / "train.jsonl"
+        with open(data, "w") as f:
+            f.write(_json.dumps({"input": "q", "output": "a"}) + "\n")
+        cfg_path = tmp_path / "sft.yaml"
+        cfg_path.write_text(yaml_text)
+        result = CliRunner().invoke(
+            app, ["sft", "--config", str(cfg_path), *extra_args]
+        )
+        assert result.exit_code == 0, result.output
+        return called["cfg"]
+
+    def test_yaml_init_adapter_path_retained_without_cli_flag(
+        self, monkeypatch, tmp_path
+    ):
+        cfg = self._invoke(
+            monkeypatch,
+            tmp_path,
+            "sft:\n  model: m\n  init_adapter_path: /adapters/parent\n",
+        )
+        assert cfg.sft.init_adapter_path == "/adapters/parent"
+
+    def test_cli_flag_wins_over_yaml(self, monkeypatch, tmp_path):
+        cfg = self._invoke(
+            monkeypatch,
+            tmp_path,
+            "sft:\n  model: m\n  init_adapter_path: /adapters/yaml-parent\n",
+            extra_args=["--init-adapter-path", "/adapters/cli-parent"],
+        )
+        assert cfg.sft.init_adapter_path == "/adapters/cli-parent"
+
+    def test_identity_digest_never_substitutes_parent_path(self, monkeypatch, tmp_path):
+        cfg = self._invoke(
+            monkeypatch,
+            tmp_path,
+            "sft:\n  model: m\n  expected_init_adapter_sha256: " + "c" * 64 + "\n",
+        )
+        assert cfg.sft.expected_init_adapter_sha256 == "c" * 64
+        assert cfg.sft.init_adapter_path == ""

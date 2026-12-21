@@ -305,6 +305,19 @@ def sft(
     output_dir = _resolve(
         src, "output_dir", output_dir, preset_vals, yaml_vals, default=""
     )
+    # issue #214: init_adapter_path follows the standard precedence so a
+    # warm-start YAML keeps its declared parent adapter without the CLI flag.
+    # --resume below keeps its existing final override behavior.
+    init_adapter_path = str(
+        _resolve(
+            src,
+            "init_adapter_path",
+            init_adapter_path,
+            preset_vals,
+            yaml_vals,
+            default="",
+        )
+    )
 
     _path, _hub_dataset = _parse_dataset_arg(dataset)
     # YAML dataset.hub_dataset fills in only when --dataset not passed.
