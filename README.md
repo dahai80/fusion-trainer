@@ -7,7 +7,7 @@ doc_type: readme
 title: { zh: "fusion-trainer 说明", en: "fusion-trainer readme" }
 audience: engineer
 status: draft
-version: 1.0.0rc76
+version: 1.0.0rc77
 updated: 2026-12-21
 owner: "@dahai"
 source_of_truth:
@@ -156,6 +156,7 @@ fusion-* products (consumption layer)
 - **Auto-record + loop e2e** ✅ (issue #95) — `ft flywheel watch --dir <fusion-eval-results> [--gate] [--once] [--checkpoint <adapter>]` polls for `results/<run>/summary.json` and records a gated flywheel round per unconsumed summary (sha256 state in `{cache}/flywheel_watch.json`; re-runs never double-record, a rewritten summary records a new round). Closes the manual-recording leg of the publish→deploy→re-record loop; full walkthrough (train → merge → publish → serve → probe → eval → auto-record → dashboard) in `docs/guides/flywheel-loop.md`.
 
 ### Memory Governance (M1)
+- **Method-aware SFT precheck** ✅ (PR #219) — non-quantized `lora`, `dora`, and `full` use BF16 base-memory accounting (`quant_bits=0`) during admission; only `qlora` and `qdora` retain their configured 4-bit/8-bit base factors. This prevents the default 4-bit estimate from understating unquantized training memory and admitting jobs that exceed available memory.
 - **`ft doctor`** ✅ — one-shot environment diagnosis: engine reachability (fatal), gateway / hub key / sandbox-exec (warn), unified memory + swap + `iogpu.wired_limit_mb`, disk headroom. Exit 1 on any fatal check.
 - **`ft datasets profile <file> --max-seq N`** ✅ — deterministic token-length distribution (chars/4 estimate): P50/P95/P99/Max + over-length ratio at the candidate `max_seq_length`. Catches the 1% long-tail trajectory that multiplies activation memory before a job is submitted.
 - **DPO/ORPO auto-checkpointing** ✅ — bases ≥ 14B auto-enable `gradient_checkpointing` (chosen+rejected forwards ≈ 2× SFT activation memory; issue #83 live evidence). Explicit config still wins.
