@@ -1,7 +1,7 @@
 import pytest
 
-from tests.test_sft_trainer import _make_config, _patch_mlx_client
 from fusion_trainer.sft.trainer import SFTTrainer
+from tests.test_sft_trainer import _make_config, _patch_mlx_client
 
 
 @pytest.fixture
