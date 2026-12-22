@@ -7,12 +7,16 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc76
+version: 1.0.0rc77
 updated: 2026-12-21
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
+
+## v1.0.0rc77 (2026-12-22)
+
+- fix: derive SFT precheck base precision from training method (#2045, PR #219) — `lora` / `dora` / `full` now use BF16 memory accounting (`quant_bits=0`) instead of the raw default 4-bit setting; `qlora` / `qdora` preserve configured 4-bit/8-bit factors, preventing understated admission for unquantized training
 
 ## v1.0.0rc76 (2026-12-21)
 
