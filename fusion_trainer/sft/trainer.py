@@ -815,7 +815,9 @@ class SFTTrainer:
         # the config itself.
         guard = precheck(
             model=self.sft_cfg.model,
-            quant_bits=self.sft_cfg.quant_bits,
+            quant_bits=self.sft_cfg.quant_bits
+            if self.sft_cfg.method in ("qlora", "qdora")
+            else 0,
             batch_size=self.sft_cfg.batch_size,
             max_seq_length=self.dataset_cfg.max_seq_length,
             gradient_checkpointing=self.sft_cfg.gradient_checkpointing,
