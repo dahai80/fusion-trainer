@@ -45,6 +45,14 @@ jobs:
       # projection; the real 0.6B runtime peak is well under 1GB. Upstream
       # observation filed as fusion-mlx#2071.
       FUSION_MLX_TRAIN_MEM_BUDGET_GB: "6"
+      # GRPO rollout sampling aborts when host free memory drops below the
+      # generation floor (fusion-mlx #1877), auto = max(4GB, 5% physical).
+      # On the 7GB runner free memory sits at ~2.4GB mid-GRPO, so the 4GB
+      # auto floor aborts every GRPO job mid-rollout (run 51229064565,
+      # test_real_rlsl_closed_loop_runs). Lower the floor to 1GB: still
+      # keeps the host out of swap thrash, admits the tiny-model loop.
+      # Same small-runner default class as fusion-mlx#2071.
+      FUSION_MLX_TRAIN_GENERATION_FREE_FLOOR_GB: "1"
       FUSION_MLX_PORT: "11434"
       # Tiny model: real MLX training loop, minutes not hours.
       FUSION_MLX_ADMIN_TOKEN: ci-nightly-admin-key
