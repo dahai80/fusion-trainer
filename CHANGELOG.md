@@ -7,12 +7,16 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc77
+version: 1.0.0rc78
 updated: 2026-12-21
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
+
+## v1.0.0rc78 (2026-12-23)
+
+- ci: admit tiny-model nightly jobs under the engine-side memory gates (PRs #221/#222) — set `FUSION_MLX_TRAIN_MEM_BUDGET_GB=6` (fusion-mlx #1473 preflight; 4GiB activation floor dominated the 0.6B projection on the 7GB runner, run 51197391162) and `FUSION_MLX_TRAIN_GENERATION_FREE_FLOOR_GB=1` (fusion-mlx #1877 generation floor auto=4GB aborted every GRPO job mid-rollout, run 51229064565); small-runner default observations filed as [fusion-mlx#2071](https://github.com/dahai80/fusion-mlx/issues/2071)
 
 ## v1.0.0rc77 (2026-12-22)
 
