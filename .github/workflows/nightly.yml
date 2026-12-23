@@ -37,6 +37,14 @@ jobs:
       # 4GB runtime-overhead constant even for the 0.6B test model. Opt out
       # here; the gate stays active for operator machines.
       FUSION_TRAINER_MEMORY_GUARD: "off"
+      # Engine-side training preflight (fusion-mlx #1473) estimates each
+      # job's peak with a 4GiB activation floor. On the 7GB runner the
+      # enforcer ceiling is ~4.7GB, so a 0.6B job projects 0.6 resident +
+      # 4.3 floor-dominated peak = 4.9GB and every submission is rejected
+      # (run 51197391162). Set the documented operator ceiling above the
+      # projection; the real 0.6B runtime peak is well under 1GB. Upstream
+      # observation filed as fusion-mlx#2071.
+      FUSION_MLX_TRAIN_MEM_BUDGET_GB: "6"
       FUSION_MLX_PORT: "11434"
       # Tiny model: real MLX training loop, minutes not hours.
       FUSION_MLX_ADMIN_TOKEN: ci-nightly-admin-key
