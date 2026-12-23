@@ -121,32 +121,65 @@ def validate_spec(spec: dict) -> dict:
     seen_ids: set[str] = set()
     seen_questions: set[str] = set()
     result = copy.deepcopy(spec)
-    for split, expected_size in SPLIT_SIZES.items():
+
+    def _validate_fixture(fixture: dict) -> None:
+        if not isinstance(fixture, dict):
+            raise ValueError("fixture must be an object")
+        fixture_id = fixture.get("id")
+        domain = fixture.get("domain")
+        question = fixture.get("question")
+        answer = fixture.get("answer")
+        if not all(
+            isinstance(v, str) and v.strip() for v in (fixture_id, domain, question)
+        ):
+            raise ValueError("fixture id/domain/question must be nonempty strings")
+        if isinstance(answer, bool) or not isinstance(answer, (int, float)):
+            raise ValueError("fixture answer must be numeric")
+        if not math.isfinite(answer):
+            raise ValueError("fixture answer must be finite")
+        if fixture_id in seen_ids:
+            raise ValueError(f"duplicate fixture id: {fixture_id}")
+        if question in seen_questions:
+            raise ValueError(f"duplicate fixture question: {question}")
+        seen_ids.add(fixture_id)
+        seen_questions.add(question)
+        fixture["name"] = fixture_id
+
+    for split in SPLITS:
+        expected_size = SPLIT_SIZES[split]
         fixtures = result.get(split)
-        if not isinstance(fixtures, list) or len(fixtures) != expected_size:
+        if split == "adapter_train":
+            # P7 accepted-run 2026-12-20 diagnosis: an 8-fixture SFT set is
+            # below the effective-training floor for the pinned 0.8B base
+            # (candidate adapters were behaviorally inert). Allow larger
+            # adapter_train splits in multiples of 8 while the other gated
+            # splits stay pinned; 8 remains valid for the frozen specs.
+            size = len(fixtures) if isinstance(fixtures, list) else -1
+            if size < expected_size or size > 64 or size % 8:
+                raise ValueError(
+                    "adapter_train must contain 8..64 fixtures in multiples of 8"
+                )
+        elif not isinstance(fixtures, list) or len(fixtures) != expected_size:
             raise ValueError(f"{split} must contain exactly {expected_size} fixtures")
-        for fixture in fixtures:
-            if not isinstance(fixture, dict):
-                raise ValueError(f"{split} fixture must be an object")
-            fixture_id = fixture.get("id")
-            domain = fixture.get("domain")
-            question = fixture.get("question")
-            answer = fixture.get("answer")
-            if not all(
-                isinstance(v, str) and v.strip() for v in (fixture_id, domain, question)
-            ):
-                raise ValueError("fixture id/domain/question must be nonempty strings")
-            if isinstance(answer, bool) or not isinstance(answer, (int, float)):
-                raise ValueError("fixture answer must be numeric")
-            if not math.isfinite(answer):
-                raise ValueError("fixture answer must be finite")
-            if fixture_id in seen_ids:
-                raise ValueError(f"duplicate fixture id: {fixture_id}")
-            if question in seen_questions:
-                raise ValueError(f"duplicate fixture question: {question}")
-            seen_ids.add(fixture_id)
-            seen_questions.add(question)
-            fixture["name"] = fixture_id
+        for fixture in fixtures or []:
+            _validate_fixture(fixture)
+    effect_probe = result.get("effect_probe")
+    if effect_probe is not None:
+        if not isinstance(effect_probe, dict):
+            raise ValueError("effect_probe must be an object")
+        probe_fixtures = effect_probe.get("fixtures")
+        if not isinstance(probe_fixtures, list) or not probe_fixtures:
+            raise ValueError("effect_probe.fixtures must be a nonempty list")
+        minimum = effect_probe.get("min_differing", 1)
+        if isinstance(minimum, bool) or not isinstance(minimum, int) or minimum < 1:
+            raise ValueError("effect_probe.min_differing must be a positive integer")
+        if minimum > len(probe_fixtures):
+            raise ValueError(
+                "effect_probe.min_differing must not exceed the fixture count"
+            )
+        effect_probe.setdefault("min_differing", 1)
+        for fixture in probe_fixtures:
+            _validate_fixture(fixture)
     joint_domains = {item["domain"] for item in result["joint_select"]}
     anchor_domains = {item["domain"] for item in result["anchor"]}
     if not joint_domains <= anchor_domains:

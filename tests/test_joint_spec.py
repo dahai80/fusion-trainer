@@ -127,3 +127,101 @@ def test_initial_adapter_path_must_be_absolute_when_present(spec):
 
 def load_spec_from_value(value):
     return validate_spec(value)
+
+
+def _probe_fixture(idx, offset=0):
+    a = 300 + offset * 40 + idx * 7
+    b = 3 + idx
+    return {
+        "id": f"probe-{idx}",
+        "domain": "arithmetic",
+        "question": f"Compute {a} + {b}. Return only the integer answer.",
+        "answer": a + b,
+    }
+
+
+def _enlarged_adapter_train(spec, count):
+    return [
+        {
+            "id": f"big-{idx}",
+            "domain": "arithmetic",
+            "question": f"Compute {500 + idx} + {2 + idx}. Return only the integer answer.",
+            "answer": 500 + idx + 2 + idx,
+        }
+        for idx in range(count)
+    ]
+
+
+def test_adapter_train_allows_enlarged_multiple_of_eight(spec):
+    spec["adapter_train"] = _enlarged_adapter_train(spec, 32)
+    loaded = validate_spec(spec)
+    assert len(loaded["adapter_train"]) == 32
+
+
+@pytest.mark.parametrize("count", [4, 12, 72])
+def test_adapter_train_rejects_invalid_sizes(spec, count):
+    spec["adapter_train"] = _enlarged_adapter_train(spec, count)
+    with pytest.raises(ValueError, match="adapter_train"):
+        validate_spec(spec)
+
+
+def test_effect_probe_absent_by_default(spec):
+    loaded = validate_spec(spec)
+    assert "effect_probe" not in loaded
+
+
+def test_effect_probe_valid_section_passes(spec):
+    spec["effect_probe"] = {
+        "fixtures": [_probe_fixture(0), _probe_fixture(1)],
+        "min_differing": 1,
+    }
+    loaded = validate_spec(spec)
+    assert len(loaded["effect_probe"]["fixtures"]) == 2
+    assert loaded["effect_probe"]["fixtures"][0]["name"] == "probe-0"
+
+
+def test_effect_probe_min_differing_defaults_to_one(spec):
+    spec["effect_probe"] = {"fixtures": [_probe_fixture(0)]}
+    loaded = validate_spec(spec)
+    assert loaded["effect_probe"]["min_differing"] == 1
+
+
+def test_effect_probe_rejects_question_overlap_with_splits(spec):
+    spec["effect_probe"] = {
+        "fixtures": [dict(spec["adapter_train"][0], id="probe-dup")],
+    }
+    with pytest.raises(ValueError, match="duplicate fixture question"):
+        validate_spec(spec)
+
+
+def test_effect_probe_rejects_duplicate_probe_ids(spec):
+    spec["effect_probe"] = {
+        "fixtures": [_probe_fixture(0), dict(_probe_fixture(1), id="probe-0")],
+    }
+    with pytest.raises(ValueError, match="duplicate fixture id"):
+        validate_spec(spec)
+
+
+def test_effect_probe_rejects_bad_min_differing(spec):
+    for bad in [0, -1, 3]:
+        spec["effect_probe"] = {
+            "fixtures": [_probe_fixture(0), _probe_fixture(1)],
+            "min_differing": bad,
+        }
+        with pytest.raises(ValueError, match="min_differing"):
+            validate_spec(spec)
+
+
+def test_effect_probe_rejects_empty_or_missing_fixtures(spec):
+    for bad in [[], None]:
+        spec["effect_probe"] = {"fixtures": bad}
+        with pytest.raises(ValueError, match="effect_probe"):
+            validate_spec(spec)
+
+
+def test_effect_probe_rejects_nonpositive_fixture_answers(spec):
+    probe = _probe_fixture(0)
+    probe["answer"] = "41"
+    spec["effect_probe"] = {"fixtures": [probe]}
+    with pytest.raises(ValueError, match="answer"):
+        validate_spec(spec)

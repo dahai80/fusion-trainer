@@ -143,3 +143,50 @@ class JointEvaluator:
             gate["reason"],
         )
         return result
+
+
+def run_effect_smoke(client: Any, spec: dict, parent: dict, candidate: dict) -> dict:
+    # P7 accepted-run 2026-12-20 diagnosis: the RFT reward-quality gate
+    # scores rollouts, not the trained adapter, so a behaviorally inert
+    # adapter can pass its own stage and only the (expensive) joint gate
+    # sees the no-op. The smoke compares deterministic completions of the
+    # candidate against the incumbent on a dedicated probe split and
+    # rejects inert candidates before the paired-permutation budget is
+    # spent.
+    probe = spec["effect_probe"]
+    evaluator = JointEvaluator(client, spec)
+    incumbent_completions: list[str] = []
+    candidate_completions: list[str] = []
+    for fixture in probe["fixtures"]:
+        incumbent_completions.append(
+            evaluator._completion(parent["prompt"], parent["adapter_path"], fixture)
+        )
+        candidate_completions.append(
+            evaluator._completion(
+                candidate["prompt"], candidate["adapter_path"], fixture
+            )
+        )
+    differing = sum(
+        1
+        for incumbent, attempt in zip(
+            incumbent_completions, candidate_completions, strict=True
+        )
+        if incumbent != attempt
+    )
+    minimum = probe["min_differing"]
+    passed = differing >= minimum
+    logger.info(
+        "Effect smoke differing=%d minimum=%d fixtures=%d passed=%s",
+        differing,
+        minimum,
+        len(incumbent_completions),
+        passed,
+    )
+    return {
+        "n": len(incumbent_completions),
+        "min_differing": minimum,
+        "differing": differing,
+        "passed": passed,
+        "incumbent_completions": incumbent_completions,
+        "candidate_completions": candidate_completions,
+    }
