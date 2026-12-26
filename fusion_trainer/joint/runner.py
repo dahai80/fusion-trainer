@@ -10,7 +10,7 @@ from typing import Any
 from ..config import TrainerConfig
 from ..mlx_client import MLXFineTuneClient
 from ..rlsl.grpo import GRPOTrainer
-from .evaluation import JointEvaluator
+from .evaluation import JointEvaluator, run_effect_smoke
 from .prompt_stage import run_prompt_stage
 from .spec import resolve_spec
 from .state import (
@@ -274,6 +274,33 @@ class JointRunner:
             self._require_adapter_execution_identity(adapter_path)
             candidate = self._pair(selected["prompt"], adapter_path)
             validate_state(state, candidate=candidate)
+            if self.resolved.get("effect_probe"):
+                evidence["stage"] = "effect_smoke"
+                write_json_atomic(round_dir / "round.json", evidence)
+                smoke = run_effect_smoke(self.client, self.resolved, parent, candidate)
+                write_json_atomic(round_dir / "effect_probe.json", smoke)
+                evidence["effect_probe"] = {
+                    "n": smoke["n"],
+                    "min_differing": smoke["min_differing"],
+                    "differing": smoke["differing"],
+                    "passed": smoke["passed"],
+                }
+                if not smoke["passed"]:
+                    evidence["status"] = "completed_rejected"
+                    evidence["reason"] = (
+                        "adapter-effect smoke rejected inert candidate: "
+                        f"{smoke['differing']}/{smoke['n']} probe completions "
+                        f"differ, minimum {smoke['min_differing']}"
+                    )
+                    evidence["stage"] = "complete"
+                    write_json_atomic(round_dir / "round.json", evidence)
+                    logger.info(
+                        "Joint round %d rejected by effect smoke (%d/%d differ)",
+                        round_number,
+                        smoke["differing"],
+                        smoke["n"],
+                    )
+                    return evidence
             evidence["stage"] = "anchor"
             write_json_atomic(round_dir / "round.json", evidence)
             if not state["anchor_levels"]:

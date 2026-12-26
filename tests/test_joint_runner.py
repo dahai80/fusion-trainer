@@ -79,9 +79,11 @@ class FakeRFT:
         pass
 
 
-def configured(tmp_path, monkeypatch, rounds=2, adapters=None):
+def configured(tmp_path, monkeypatch, rounds=2, adapters=None, spec_patch=None):
     raw = load_spec(SMOKE_SPEC)
     raw["rounds"] = rounds
+    if spec_patch:
+        spec_patch(raw)
     spec_path = tmp_path / "spec.json"
     spec_path.write_text(json.dumps(raw))
     resolved = validate_spec(raw)
@@ -759,3 +761,89 @@ def test_nonempty_initial_adapter_requires_upstream_content_binding(
     )
     with pytest.raises(ValueError, match="2018|content identity"):
         runner.run(approve_real_model=True, expected_model_id=raw_model(spec_path))
+
+
+class AdapterAwareClient(FakeClient):
+    def __init__(self, model_id, adapter_delta=0):
+        super().__init__(model_id)
+        self.adapter_delta = adapter_delta
+
+    def chat_completions(self, model_id, messages, **kwargs):
+        if kwargs.get("adapter_path") and self.adapter_delta:
+            self.score_calls.append(messages)
+            left, right = (
+                messages[1]["content"].split("Compute ")[1].split(".")[0].split(" + ")
+            )
+            return [str(int(left) + int(right) + self.adapter_delta)]
+        return super().chat_completions(model_id, messages, **kwargs)
+
+
+def _probe_patch(monkeypatch, tmp_path):
+    probes = [
+        {
+            "id": f"probe-{idx}",
+            "domain": "arithmetic",
+            "question": f"Compute {300 + idx} + {3 + idx}. Return only the integer answer.",
+            "answer": 300 + idx + 3 + idx,
+        }
+        for idx in range(2)
+    ]
+
+    def patch(raw):
+        raw["effect_probe"] = {"fixtures": deepcopy(probes), "min_differing": 1}
+
+    return patch
+
+
+def test_effect_smoke_rejects_inert_candidate_before_joint_gate(tmp_path, monkeypatch):
+    spec_path = configured(
+        tmp_path, monkeypatch, rounds=1, spec_patch=_probe_patch(monkeypatch, tmp_path)
+    )
+    runner = JointRunner(
+        spec_path,
+        output_dir=tmp_path / "out",
+        client=FakeClient(raw_model(spec_path)),
+    )
+    prompts, evaluations = install_stages(monkeypatch, decisions=[True])
+    summary = runner.run(
+        approve_real_model=True, expected_model_id=raw_model(spec_path)
+    )
+    assert summary["status"] == "completed_rejected"
+    assert evaluations == []
+    round_json = json.loads(
+        (tmp_path / "out" / "rounds" / "0001" / "round.json").read_text()
+    )
+    assert "effect smoke" in round_json["reason"].lower()
+    assert round_json["status"] == "completed_rejected"
+    probe_json = json.loads(
+        (tmp_path / "out" / "rounds" / "0001" / "effect_probe.json").read_text()
+    )
+    assert probe_json["passed"] is False
+    assert probe_json["differing"] == 0
+    assert probe_json["n"] == 2
+
+
+def test_effect_smoke_passing_candidate_runs_joint_gate(tmp_path, monkeypatch):
+    spec_path = configured(
+        tmp_path,
+        monkeypatch,
+        rounds=1,
+        adapters=["delta-adapter"],
+        spec_patch=_probe_patch(monkeypatch, tmp_path),
+    )
+    runner = JointRunner(
+        spec_path,
+        output_dir=tmp_path / "out",
+        client=AdapterAwareClient(raw_model(spec_path), adapter_delta=1),
+    )
+    prompts, evaluations = install_stages(monkeypatch, decisions=[True])
+    summary = runner.run(
+        approve_real_model=True, expected_model_id=raw_model(spec_path)
+    )
+    assert summary["status"] == "completed_accepted"
+    assert len(evaluations) == 1
+    probe_json = json.loads(
+        (tmp_path / "out" / "rounds" / "0001" / "effect_probe.json").read_text()
+    )
+    assert probe_json["passed"] is True
+    assert probe_json["differing"] == 2
