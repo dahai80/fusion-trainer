@@ -7,7 +7,7 @@ doc_type: readme
 title: { zh: "fusion-trainer 说明", en: "fusion-trainer readme" }
 audience: engineer
 status: draft
-version: 1.0.0rc78
+version: 1.0.0rc79
 updated: 2026-12-21
 owner: "@dahai"
 source_of_truth:
@@ -118,6 +118,7 @@ fusion-* products (consumption layer)
 - **`ft joint validate --spec PATH`** checks a pinned model/snapshot and disjoint prompt, adapter, joint-selection, and anchor fixtures without inference or training side effects.
 - **`ft joint run --spec PATH --output-dir DIR --approve-real-model --expected-model-id ID [--resume]`** alternates adapter-bound prompt optimization with reward-filtered SFT (RFT), then compares the complete incumbent and candidate `(prompt, adapter)` pairs on held-out fixtures using a continuous paired promotion gate and per-domain record anchors. Only an explicit promotion becomes the next parent; rejected candidates remain evidence and are never deployed. Resuming continues after the last fully completed round and retries an incomplete failed round; committed round, completed progress, model identity, and weight hashes are validated before execution.
 - The adapter backend in this loop is **RFT**, an on-policy reward-filtered SFT approximation, not policy-gradient GRPO. Rollouts and training are delegated to the authenticated fusion-mlx HTTP API. Real execution is opt-in and requires a pinned model id; offline validation is the default inspection path. A statistically rejected candidate is `completed_rejected`, not a successful improvement or an infrastructure failure.
+- **Adapter-effect smoke gate** ✅ (PR #224) — optional `effect_probe` spec section: deterministic (temperature=0) candidate-vs-incumbent completions are compared on a dedicated probe split (ids/questions disjoint from all gated splits) after adapter execution-identity verification and before the joint gate. An inert candidate (`differing < min_differing`, default 1) is rejected `completed_rejected` with `effect_probe.json` persisted per round — the paired-permutation budget is never spent on a behaviorally inert adapter. `adapter_train` accepts 8..64 fixtures in multiples of 8 (an 8-fixture SFT set is below the effective-training floor for small pinned bases); frozen 8-fixture specs stay valid and other gated splits stay pinned.
 
 > **RLSL closed loop:** per the project rule, fusion-trainer talks **only** to fusion-mlx over HTTP and never imports `mlx-lm` directly. The full loop is now real — Phase 1 reward-model training via [fusion-mlx#424](https://github.com/dahai80/fusion-mlx/issues/424), reward/score endpoint via [#431](https://github.com/dahai80/fusion-mlx/issues/431), and Phase 2 PPO-clipped policy-gradient GRPO via [#363](https://github.com/dahai80/fusion-mlx/issues/363). `_run_rlsl` hosts a local RM reward server that GRPO calls back to score completions, closing the loop with no fake "completed" results. DPO, ORPO, GRPO (standalone) and reward-model training are also fully available.
 
