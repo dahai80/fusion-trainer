@@ -7,12 +7,16 @@ doc_type: changelog
 title: { zh: "fusion-trainer 变更日志", en: "fusion-trainer changelog" }
 audience: engineer
 status: draft
-version: 1.0.0rc78
+version: 1.0.0rc79
 updated: 2026-12-21
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
+
+## v1.0.0rc79 (2026-12-26)
+
+- feat: adapter-effect smoke gate for `ft joint` (PR #224) — optional `effect_probe` spec section runs a deterministic candidate-vs-incumbent completion comparison on a dedicated probe split after adapter execution-identity verification and before the joint gate; an inert candidate (`differing < min_differing`) is rejected `completed_rejected` without spending the paired-permutation budget (P7 accepted-run diagnosis: reward-quality gate scores rollouts, not the trained adapter). `adapter_train` now accepts 8..64 fixtures in multiples of 8 (frozen 8-fixture specs stay valid; other gated splits stay pinned)
 
 ## v1.0.0rc78 (2026-12-23)
 
