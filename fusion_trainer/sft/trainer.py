@@ -188,6 +188,61 @@ class SFTTrainer:
                 manifest.setdefault("export_path", manifest.get("sink_path", ""))
         return manifest
 
+    def _emit_training_manifest(self, run_record: Any, adapter_path: str) -> None:
+        """Emit the P49 training manifest beside the adapter and into the run record.
+
+        Best-effort: provenance emission never turns a completed run into a
+        failure, but a manifest sha mismatch or missing weights is logged and
+        recorded so the serving side can fail closed.
+        """
+        if not adapter_path:
+            return
+        try:
+            from ..provenance import (
+                build_training_manifest,
+                manifest_sha256,
+                trainer_git_commit,
+                write_training_manifest,
+            )
+
+            data_sources: list[dict[str, Any]] = []
+            try:
+                resolved = str(
+                    self._loader._resolve_path(
+                        path=self.dataset_cfg.path,
+                        hub_dataset=self.dataset_cfg.hub_dataset,
+                        model_hub_path=self.config.model_hub_path,
+                    )
+                )
+                data_sources.append(
+                    {"source_id": "sft/dataset", "path": resolved}
+                )
+            except ValueError as exc:
+                logger.warning(
+                    "could not resolve dataset path for training manifest: %s", exc
+                )
+            manifest = build_training_manifest(
+                adapter_path,
+                base_model_id=self.sft_cfg.model,
+                config=self.sft_cfg,
+                trainer_commit=trainer_git_commit(),
+                data_sources=data_sources,
+            )
+            manifest["manifest_sha256"] = manifest_sha256(manifest)
+            write_training_manifest(adapter_path, manifest)
+            run_record.data["training_manifest"] = {
+                "path": str(manifest["adapter_path"]),
+                "manifest_sha256": manifest["manifest_sha256"],
+                "adapter_sha256": manifest["adapter_sha256"],
+                "trainer_commit": manifest["trainer_commit"],
+                "n_data_sources": len(manifest["training_data_sources"]),
+            }
+            run_record.save()
+        except Exception as exc:
+            logger.error("training manifest emission failed: %s", exc)
+            run_record.data["training_manifest"] = {"error": str(exc)}
+            run_record.save()
+
     def _load_model(self) -> tuple[Any, Any]:
         """Verify the base model is available via fusion-mlx HTTP API.
 
@@ -1139,6 +1194,7 @@ class SFTTrainer:
                 job_id=job_id,
                 engine_response=final_job,
             )
+            self._emit_training_manifest(run_record, adapter_path)
             exp_logger.save()
 
             result = {
